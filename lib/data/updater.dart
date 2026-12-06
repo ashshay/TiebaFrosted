@@ -143,6 +143,10 @@ class FrostedUpdater extends ChangeNotifier {
   static const releasesApiUrl =
       'https://api.github.com/repos/$owner/$repository/releases?per_page=20';
 
+  /// GitHub Releases 提供 Android APK，iOS 构建从签名分发渠道安装。
+  static bool get canCheckForUpdates =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
   /// 自动检查的间隔：一次冷启动最多每 12 小时问一次。
   static const _checkInterval = Duration(hours: 12);
 
@@ -176,7 +180,7 @@ class FrostedUpdater extends ChangeNotifier {
 
   /// 检查更新。[force] 为 true 时忽略节流（手动点「检查更新」）。
   Future<void> check({bool force = false}) async {
-    if (checking) return;
+    if (!canCheckForUpdates || checking) return;
     if (currentVersion.isEmpty) await loadCurrentVersion();
     if (!force && !_due()) return;
 

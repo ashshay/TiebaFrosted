@@ -4,6 +4,7 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../data/native_channels.dart';
 import '../../data/oksign_notifier.dart';
 import '../../data/repo.dart';
 import '../../data/settings.dart';
@@ -86,7 +87,12 @@ class _SettingsOkSignPageState extends State<SettingsOkSignPage> {
         settings.autoSignHour,
         settings.autoSignMinute,
       );
-      showFrostedToast(context, '已开启每日 $timeLabel 定时自动签到');
+      showFrostedToast(
+        context,
+        NativeChannels.supportsBackgroundScheduling
+            ? '已开启每日 $timeLabel 定时自动签到'
+            : '已开启每日 $timeLabel 前台自动签到',
+      );
     } else {
       showFrostedToast(context, '已关闭每日定时签到');
     }
@@ -192,9 +198,11 @@ class _SettingsOkSignPageState extends State<SettingsOkSignPage> {
               FrostedListRow(
                 title: const Text('每日定时自动签到'),
                 subtitle: Text(
-                  settings.autoSign
-                      ? '已开启，每日 $timeLabel 自动执行并推送通知'
-                      : '到点通过系统调度后台全签，熄屏重启后依然生效',
+                  NativeChannels.supportsBackgroundScheduling
+                      ? settings.autoSign
+                            ? '已开启，每日 $timeLabel 自动执行并推送通知'
+                            : '到点通过系统调度后台全签，熄屏重启后依然生效'
+                      : '应用在前台时到点执行，重新打开时补签',
                 ),
                 trailing: Switch(
                   value: settings.autoSign,
@@ -240,8 +248,10 @@ class _SettingsOkSignPageState extends State<SettingsOkSignPage> {
           Padding(
             padding: const EdgeInsets.fromLTRB(6, 10, 6, 0),
             child: Text(
-              '定时签到由系统 AlarmManager + JobScheduler 触发，并在打开应用时自动补签漏签；'
-              '若系统省电策略限制了后台，建议在系统电池设置中允许本应用后台运行。',
+              NativeChannels.supportsBackgroundScheduling
+                  ? '定时签到由系统 AlarmManager + JobScheduler 触发，并在打开应用时自动补签漏签；'
+                        '若系统省电策略限制了后台，建议在系统电池设置中允许本应用后台运行。'
+                  : '每天 $timeLabel 之后首次打开应用时，会补签当天尚未执行的定时签到。',
               style: AppTextStyle.caption1
                   .of(context)
                   .copyWith(color: scheme.onSurfaceVariant),

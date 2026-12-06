@@ -142,7 +142,26 @@ lib/
 
 ### 本地构建与验证
 
-`prism_ui`（GPL-3.0）与 `dynamic_color`（Apache-2.0）已内联在 `packages/` 下，`git clone` 后无需任何外部依赖即可直接构建：
+`prism_ui`（GPL-3.0）与 `dynamic_color`（Apache-2.0）的源码内联在仓库 `packages/` 下，
+`pubspec.yaml` 用相对路径引用。
+
+#### iOS
+
+使用 macOS、Xcode 和 Flutter 3.50.2，应用最低支持 iOS 15。
+
+```sh
+flutter pub get
+flutter build ios --debug --simulator
+open -a Simulator
+flutter devices
+flutter run -d <模拟器设备 ID>
+```
+
+真机安装可在项目目录运行 `flutter build ios --release --config-only --no-codesign`，再打开 `ios/Runner.xcworkspace`。在 Runner 的 **Signing & Capabilities** 中选择 Apple 开发团队，选中 iPhone 后用 Release 配置运行。也可在设置签名后运行 `flutter run --release -d <真机设备 ID>`。
+
+iOS 会在打开或返回应用时检查自动签到与消息。锁屏后台定时任务和 APK 更新入口仅在 Android 上可用。
+
+#### Android
 
 ```bash
 # 需要 Flutter SDK 与 JDK 17

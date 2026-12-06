@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../../data/dock_tabs.dart';
 import '../../data/font_scale.dart';
+import '../../data/native_channels.dart';
 import '../../data/notice_center.dart';
 import '../../data/oksign_notifier.dart';
 import '../../data/settings.dart';
@@ -23,7 +24,9 @@ class SettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final settings = context.watch<FrostedSettings>();
     final store = context.watch<FrostedStore>();
-    final updater = context.watch<FrostedUpdater>();
+    final updater = FrostedUpdater.canCheckForUpdates
+        ? context.watch<FrostedUpdater>()
+        : null;
     final scheme = Theme.of(context).colorScheme;
 
     final themeSummary = switch (settings.darkMode) {
@@ -121,7 +124,8 @@ class SettingsPage extends StatelessWidget {
                 title: const Text('自动签到与一键全签'),
                 subtitle: Text(
                   settings.autoSign
-                      ? '每日 ${settings.autoSignHour.toString().padLeft(2, '0')}:${settings.autoSignMinute.toString().padLeft(2, '0')} 自动签到'
+                      ? '每日 ${settings.autoSignHour.toString().padLeft(2, '0')}:${settings.autoSignMinute.toString().padLeft(2, '0')} '
+                            '${NativeChannels.supportsBackgroundScheduling ? '自动签到' : '前台自动签到'}'
                       : '支持 mSign 批量全签',
                 ),
                 trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
@@ -184,7 +188,11 @@ class SettingsPage extends StatelessWidget {
                   FrostedListRow(
                     leading: const GlyphIcon(FrostedGlyphs.bell, size: 19),
                     title: const Text('系统通知栏提醒'),
-                    subtitle: const Text('新回复或 @提到 推送到系统通知栏，后台定时生效，点开直达原帖'),
+                    subtitle: Text(
+                      NativeChannels.supportsBackgroundScheduling
+                          ? '新回复或 @提到 推送到系统通知栏，后台定时生效，点开直达原帖'
+                          : '前台检查发现新回复或 @提到 时发送系统通知，点开直达原帖',
+                    ),
                     trailing: Switch(
                       value: settings.notifySystem,
                       onChanged: (v) async {
@@ -213,7 +221,8 @@ class SettingsPage extends StatelessWidget {
                     leading: const GlyphIcon(FrostedGlyphs.clock, size: 19),
                     title: const Text('自动检查'),
                     subtitle: Text(
-                      settings.notifySystem &&
+                      NativeChannels.supportsBackgroundScheduling &&
+                              settings.notifySystem &&
                               settings.notifyInterval.minutes > 0 &&
                               settings.notifyInterval.minutes < 15
                           ? '${settings.notifyInterval.label}（后台按系统下限每 15 分钟）'
@@ -243,23 +252,24 @@ class SettingsPage extends StatelessWidget {
                 trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
                 onPressed: () => openSettingsMore(context),
               ),
-              FrostedListRow(
-                leading: const GlyphIcon(FrostedGlyphs.download, size: 19),
-                title: const Text('检查更新'),
-                subtitle: Text(
-                  updater.checking
-                      ? '正在检查…'
-                      : updater.hasUpdate
-                      ? '发现新版本 v${updater.latest!.version}'
-                      : updater.currentVersion.isEmpty
-                      ? '从 GitHub Releases 获取最新版本'
-                      : '当前版本 v${updater.currentVersion}',
+              if (updater != null)
+                FrostedListRow(
+                  leading: const GlyphIcon(FrostedGlyphs.download, size: 19),
+                  title: const Text('检查更新'),
+                  subtitle: Text(
+                    updater.checking
+                        ? '正在检查…'
+                        : updater.hasUpdate
+                        ? '发现新版本 v${updater.latest!.version}'
+                        : updater.currentVersion.isEmpty
+                        ? '从 GitHub Releases 获取最新版本'
+                        : '当前版本 v${updater.currentVersion}',
+                  ),
+                  trailing: updater.hasUpdate
+                      ? FrostedTag(label: '新', color: scheme.error)
+                      : const GlyphIcon(Glyphs.chevronForward, size: 16),
+                  onPressed: () => _checkForUpdate(context),
                 ),
-                trailing: updater.hasUpdate
-                    ? FrostedTag(label: '新', color: scheme.error)
-                    : const GlyphIcon(Glyphs.chevronForward, size: 16),
-                onPressed: () => _checkForUpdate(context),
-              ),
               FrostedListRow(
                 leading: const GlyphIcon(FrostedGlyphs.info, size: 19),
                 title: const Text('关于 TiebaFrosted'),

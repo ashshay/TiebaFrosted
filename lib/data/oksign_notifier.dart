@@ -77,7 +77,7 @@ class NoticeNotificationPayload {
   }
 }
 
-/// 统一管理全应用的 Android 本地系统通知插件实例，避免多处 initialize 互相覆盖点击回调。
+/// 签到与通知中心共用一个本地通知插件实例和点击回调。
 class _SystemNotificationBridge {
   static const icon = 'ic_stat_oksign';
 
@@ -87,13 +87,26 @@ class _SystemNotificationBridge {
       StreamController<String>.broadcast();
   final List<String> _queuedPayloads = [];
 
-  bool _initialised = false;
+  Future<bool>? _initialization;
+  Future<bool>? _permissionRequest;
   bool _permissionRequested = false;
-  bool _granted = true;
   bool _launchConsumed = false;
 
+  static bool get isIOS =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
   static bool get supported =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+      isIOS || (!kIsWeb && defaultTargetPlatform == TargetPlatform.android);
+
+  AndroidFlutterLocalNotificationsPlugin? get _android => plugin
+      .resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin
+      >();
+
+  IOSFlutterLocalNotificationsPlugin? get _ios => plugin
+      .resolvePlatformSpecificImplementation<
+        IOSFlutterLocalNotificationsPlugin
+      >();
 
   Stream<String> get taps {
     if (_queuedPayloads.isNotEmpty) {
@@ -109,67 +122,91 @@ class _SystemNotificationBridge {
   }
 
   Future<bool> ensureReady({bool requestPermission = false}) async {
-    if (!supported) return false;
-    if (!_initialised) {
-      _initialised = true;
-      try {
-        await plugin.initialize(
-          settings: const InitializationSettings(
-            android: AndroidInitializationSettings(icon),
-          ),
-          onDidReceiveNotificationResponse: (response) {
-            final payload = response.payload;
-            if (payload == null || payload.isEmpty) return;
-            if (_tapController.hasListener) {
-              _tapController.add(payload);
-            } else {
-              _queuedPayloads.add(payload);
-            }
-          },
-        );
-      } on Object {
-        _granted = false;
-        return false;
-      }
-    }
+    if (!supported || !await _ensureInitialized()) return false;
     if (requestPermission && !_permissionRequested) {
-      _permissionRequested = true;
-      await this.requestPermission();
-    } else if (!requestPermission) {
-      try {
-        final android = plugin
-            .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin
-            >();
-        _granted = await android?.areNotificationsEnabled() ?? true;
-      } on Object {
-        // 无活动上下文或旧版本时默认放行，交由系统过滤。
-      }
+      return this.requestPermission();
     }
-    return _granted;
+    final permissionRequest = _permissionRequest;
+    if (permissionRequest != null) return permissionRequest;
+    try {
+      if (isIOS) {
+        final permissions = await _ios?.checkPermissions();
+        return permissions != null &&
+            (permissions.isEnabled || permissions.isProvisionalEnabled);
+      }
+      return await _android?.areNotificationsEnabled() ?? true;
+    } on Object {
+      return !isIOS;
+    }
   }
 
   Future<bool> requestPermission() async {
-    if (!supported) return false;
-    if (!_initialised) {
-      await ensureReady(requestPermission: false);
-    }
+    if (!supported || !await _ensureInitialized()) return false;
+    final current = _permissionRequest;
+    if (current != null) return current;
+
+    _permissionRequested = true;
+    final request = _requestPlatformPermission();
+    _permissionRequest = request;
     try {
-      final android = plugin
-          .resolvePlatformSpecificImplementation<
-            AndroidFlutterLocalNotificationsPlugin
-          >();
-      _granted = await android?.requestNotificationsPermission() ?? true;
-    } on Object {
-      _granted = false;
+      return await request;
+    } finally {
+      _permissionRequest = null;
     }
-    return _granted;
+  }
+
+  Future<bool> _ensureInitialized() async {
+    final initialization = _initialization ??= _initialize();
+    final initialized = await initialization;
+    if (!initialized && identical(_initialization, initialization)) {
+      _initialization = null;
+    }
+    return initialized;
+  }
+
+  Future<bool> _initialize() async {
+    try {
+      await plugin.initialize(
+        settings: const InitializationSettings(
+          android: AndroidInitializationSettings(icon),
+          iOS: DarwinInitializationSettings(
+            requestAlertPermission: false,
+            requestBadgePermission: false,
+            requestSoundPermission: false,
+          ),
+        ),
+        onDidReceiveNotificationResponse: (response) {
+          final payload = response.payload;
+          if (payload == null || payload.isEmpty) return;
+          if (_tapController.hasListener) {
+            _tapController.add(payload);
+          } else {
+            _queuedPayloads.add(payload);
+          }
+        },
+      );
+      return true;
+    } on Object {
+      return false;
+    }
+  }
+
+  Future<bool> _requestPlatformPermission() async {
+    try {
+      if (isIOS) {
+        return await _ios?.requestPermissions(alert: true, sound: true) ??
+            false;
+      }
+      return await _android?.requestNotificationsPermission() ?? true;
+    } on Object {
+      return false;
+    }
   }
 
   Future<NoticeNotificationPayload?> consumeLaunchPayload() async {
     if (!supported || _launchConsumed) return null;
     _launchConsumed = true;
-    await ensureReady(requestPermission: false);
+    if (!await _ensureInitialized()) return null;
     try {
       final details = await plugin.getNotificationAppLaunchDetails();
       if (details?.didNotificationLaunchApp == true) {
@@ -187,15 +224,13 @@ class _SystemNotificationBridge {
 final _bridge = _SystemNotificationBridge();
 
 /// 「一键签到 / 定时签到」的系统通知栏播报：低优先级渠道、固定 id 原地刷新。
-///
-/// 只在 Android 上真正发通知；其他平台与测试环境静默降级，调用方不必判断。
 class OkSignNotifier {
   static const channelId = 'tieba_frosted_oksign';
   static const _channelName = '一键签到';
   static const _channelDescription = '一键全签与定时签到的进度与结果';
   static const _notificationId = 1089;
 
-  /// 发一条或原地更新当前进度。[ongoing] 为真时通知不可滑走。
+  /// Android 会更新进行中的通知，iOS 在签到结束后显示结果。
   /// [requestPermission] 在后台无界面任务中应传 false。
   Future<void> show({
     required String title,
@@ -204,6 +239,7 @@ class OkSignNotifier {
     bool ongoing = false,
     bool requestPermission = true,
   }) async {
+    if (ongoing && _SystemNotificationBridge.isIOS) return;
     final ok = await _bridge.ensureReady(requestPermission: requestPermission);
     if (!ok) return;
     try {
@@ -212,6 +248,11 @@ class OkSignNotifier {
         title: title,
         body: text,
         notificationDetails: NotificationDetails(
+          iOS: const DarwinNotificationDetails(
+            presentBadge: false,
+            presentSound: false,
+            threadIdentifier: channelId,
+          ),
           android: AndroidNotificationDetails(
             channelId,
             _channelName,
@@ -326,6 +367,10 @@ class NoticeSystemNotifier {
         body: body,
         payload: payload,
         notificationDetails: NotificationDetails(
+          iOS: const DarwinNotificationDetails(
+            presentBadge: false,
+            threadIdentifier: channelId,
+          ),
           android: AndroidNotificationDetails(
             channelId,
             _channelName,

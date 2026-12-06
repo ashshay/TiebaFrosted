@@ -7,7 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'image_cache.dart';
 import 'native_channels.dart';
 
-/// 图片与视频保存到系统相册（经由 Android MediaStore 通道）。
+/// 使用平台原生通道将图片与视频保存到系统相册。
 class MediaSaver {
   MediaSaver(this._dio);
 

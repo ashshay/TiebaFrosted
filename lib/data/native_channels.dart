@@ -1,8 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// Android 原生 MethodChannel 桥接（Cookie、相册、系统浏览器、分享）。
+/// 原生 MethodChannel 桥接（Cookie、相册、系统浏览器、分享）。
 abstract final class NativeChannels {
   static const _cookies = MethodChannel('frosted/cookies');
   static const _media = MethodChannel('frosted/media');
@@ -11,6 +12,9 @@ abstract final class NativeChannels {
   static const _official = MethodChannel('frosted/official');
   static const _scheduler = MethodChannel('frosted/scheduler');
   static const _deepLink = EventChannel('frosted/deeplink');
+
+  static bool get supportsBackgroundScheduling =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   static Future<Map<String, String>> readCookies() async {
     try {
@@ -65,7 +69,7 @@ abstract final class NativeChannels {
     try {
       await _cookies.invokeMethod<void>('inject', {'cookies': cookies});
     } on MissingPluginException {
-      // 非 Android 环境静默忽略
+      // 未注册原生通道。
     } on PlatformException {
       // 忽略
     }
@@ -128,7 +132,7 @@ abstract final class NativeChannels {
     }
   }
 
-  /// 热启动时 onNewIntent 送来的链接流（app 已在前台又收到 VIEW intent）。
+  /// 应用运行时由平台送来的外部链接。
   static Stream<String> deepLinks() => _deepLink
       .receiveBroadcastStream()
       .map((event) => event?.toString() ?? '')
@@ -188,6 +192,7 @@ abstract final class NativeChannels {
     required int hour,
     required int minute,
   }) async {
+    if (!supportsBackgroundScheduling) return false;
     try {
       return await _scheduler.invokeMethod<bool>('syncAutoSign', {
             'enabled': enabled,
@@ -206,6 +211,7 @@ abstract final class NativeChannels {
   static Future<bool> syncNoticeCheckSchedule({
     required int intervalMinutes,
   }) async {
+    if (!supportsBackgroundScheduling) return false;
     try {
       return await _scheduler.invokeMethod<bool>('syncNoticeCheck', {
             'intervalMinutes': intervalMinutes,

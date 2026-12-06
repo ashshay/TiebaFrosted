@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show PredictiveBackEvent;
 import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
@@ -16,6 +17,9 @@ import '../data/settings.dart';
 /// 上接管；系统返回键这类非手势事件交回框架走普通 pop。
 class PredictiveBackHost extends StatefulWidget {
   const PredictiveBackHost({super.key, required this.child, this.enabled});
+
+  static bool get supported =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   final Widget child;
 
@@ -38,7 +42,9 @@ class _PredictiveBackHostState extends State<PredictiveBackHost>
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
+    if (PredictiveBackHost.supported) {
+      WidgetsBinding.instance.addObserver(this);
+    }
   }
 
   @override

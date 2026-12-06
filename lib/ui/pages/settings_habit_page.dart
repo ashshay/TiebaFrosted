@@ -4,6 +4,7 @@ import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../data/settings.dart';
+import '../predictive_back.dart';
 import '../widgets/common.dart';
 import '../widgets/segmented_capsule.dart';
 
@@ -177,16 +178,17 @@ class SettingsHabitPage extends StatelessWidget {
                 ),
                 onPressed: () => settings.setKeepTopBar(!settings.keepTopBar),
               ),
-              FrostedListRow(
-                title: const Text('预测性返回手势'),
-                subtitle: const Text('从左边缘滑动时先预览上一页，松手才返回（Android 13+）'),
-                trailing: Switch(
-                  value: settings.predictiveBack,
-                  onChanged: settings.setPredictiveBack,
+              if (PredictiveBackHost.supported)
+                FrostedListRow(
+                  title: const Text('预测性返回手势'),
+                  subtitle: const Text('从左边缘滑动时先预览上一页，松手才返回（Android 13+）'),
+                  trailing: Switch(
+                    value: settings.predictiveBack,
+                    onChanged: settings.setPredictiveBack,
+                  ),
+                  onPressed: () =>
+                      settings.setPredictiveBack(!settings.predictiveBack),
                 ),
-                onPressed: () =>
-                    settings.setPredictiveBack(!settings.predictiveBack),
-              ),
               FrostedListRow(
                 title: const Text('底栏「我的」显示头像'),
                 trailing: Switch(
