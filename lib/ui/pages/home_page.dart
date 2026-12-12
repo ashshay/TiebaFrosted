@@ -380,6 +380,9 @@ class _HomePageState extends State<HomePage> {
         isSigned: f.isSign,
         isPinned: pinned,
         compact: compact,
+        // 列表模式（单列）走单行版式：吧名与头衔横向排一行；
+        // 双排模式仍是「吧名一行、徽章一行」。
+        horizontal: !compact,
         onTap: () => openForum(context, f.forumName, initialAvatar: f.avatar),
         onLongPress: () => unawaited(showForumActions(f, pinned)),
       );

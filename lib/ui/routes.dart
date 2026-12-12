@@ -48,6 +48,7 @@ import 'pages/settings_font_page.dart';
 import 'pages/settings_habit_page.dart';
 import 'pages/settings_more_page.dart';
 import 'pages/settings_oksign_page.dart';
+import 'pages/settings_palette_page.dart';
 import 'pages/settings_page.dart';
 import 'pages/settings_theme_page.dart';
 import 'pages/subposts_page.dart';
@@ -433,6 +434,12 @@ Future<void> openSettingsTheme(BuildContext context) =>
     // 页内有横向拖动的大圆角滑杆，关掉整页侧滑返回，免得和滑杆抢手势。
     pushPage(context, const SettingsThemePage(), dragBack: false);
 
+/// 自定义调色盘：色相/饱和度/明度滑杆 + 十六进制 + 收藏的一排颜色。
+///
+/// 同样关掉整页侧滑返回：三根滑杆都是横向拖动。
+Future<void> openSettingsPalette(BuildContext context) =>
+    pushPage(context, const SettingsPalettePage(), dragBack: false);
+
 Future<void> openDockGlassSettings(BuildContext context) =>
     pushPage(context, const DockGlassSettingsPage(), dragBack: false);
 
@@ -749,24 +756,22 @@ Future<void> runOneClickOkSign(BuildContext context) async {
   final accent = context.colorScheme.primary;
 
   _okSignRunning = true;
-  await okSignNotifier.show(
-    title: '一键签到',
-    text: '正在获取关注贴吧列表…',
-    accent: accent,
-    ongoing: true,
-  );
+  await okSignNotifier.report(OkSignProgress.starting(), accent: accent);
 
   try {
     final result = await repo.okSignAll(
       onProgress: (current, total, forum, status) {
-        // 回调是同步的，通知更新不必阻塞签到节奏。
+        // 回调是同步的，通知更新不必阻塞签到节奏；notifier 内部会串行落地，
+        // 通知栏上的进度条只会往前走。
         unawaited(
-          okSignNotifier.show(
-            title: total > 0 ? '一键签到 $current/$total' : '一键签到',
-            text: '$forum · $status',
+          okSignNotifier.report(
+            OkSignProgress.step(
+              current: current,
+              total: total,
+              forum: forum,
+              status: status,
+            ),
             accent: accent,
-            ongoing: true,
-            progress: total > 0 ? current / total : null,
           ),
         );
       },
@@ -775,9 +780,11 @@ Future<void> runOneClickOkSign(BuildContext context) async {
         ? '还没有关注任何贴吧'
         : '共 ${result.total} 吧：成功 ${result.signed}，'
               '已签跳过 ${result.skipped}，失败 ${result.failed}';
-    await okSignNotifier.show(
-      title: result.total == 0 ? '一键签到' : '签到完成',
-      text: summary,
+    await okSignNotifier.report(
+      OkSignProgress.finished(
+        title: result.total == 0 ? '一键签到' : '签到完成',
+        body: summary,
+      ),
       accent: accent,
     );
     if (context.mounted) {
@@ -787,7 +794,10 @@ Future<void> runOneClickOkSign(BuildContext context) async {
     }
   } on Object catch (e) {
     final message = cleanError(e);
-    await okSignNotifier.show(title: '签到失败', text: message, accent: accent);
+    await okSignNotifier.report(
+      OkSignProgress.finished(title: '签到失败', body: message),
+      accent: accent,
+    );
     if (context.mounted) {
       showFrostedToast(context, message, level: BannerLevel.error);
     }

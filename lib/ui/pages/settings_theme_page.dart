@@ -4,26 +4,16 @@ import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../data/settings.dart';
+import '../palette.dart';
 import '../routes.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/glyphs.dart';
 import '../widgets/segmented_capsule.dart';
 
-/// 外观设置页：深浅色 / 强调色（含 Monet 与色相循环）/ 4 档 ColorStyle / 3 档液态玻璃 / 字体缩放。
+/// 外观设置页：深浅色 / 强调色（含 Monet、色相循环与自定义调色盘）/ 4 档 ColorStyle / 3 档液态玻璃 / 字体缩放。
 class SettingsThemePage extends StatelessWidget {
   const SettingsThemePage({super.key});
-
-  static const _accentPresets = <(int, String)>[
-    (0, '跟随壁纸 (Monet) / 贴吧蓝'),
-    (0xFF4E9EF5, '贴吧蓝'),
-    (0xFF0A84FF, '海蓝'),
-    (0xFF30D158, '翠绿'),
-    (0xFFFF9F0A, '琥珀'),
-    (0xFFFF375F, '玫红'),
-    (0xFFBF5AF2, '紫罗兰'),
-    (accentHueCycle, '色相循环'),
-  ];
 
   @override
   Widget build(BuildContext context) {
@@ -31,10 +21,9 @@ class SettingsThemePage extends StatelessWidget {
     final scheme = context.colorScheme;
 
     String accentLabel() {
-      for (final (v, label) in _accentPresets) {
-        if (v == settings.accentColor) return label;
-      }
-      return '自定义';
+      final label = accentPresetLabel(settings.accentColor);
+      if (label != '自定义') return label;
+      return '自定义 ${argbToHex(settings.accentColor)}';
     }
 
     String styleLabel(ColorStyle style) => switch (style) {
@@ -95,7 +84,7 @@ class SettingsThemePage extends StatelessWidget {
                     context,
                     title: '选择主题强调色',
                     choices: [
-                      for (final (argb, label) in _accentPresets)
+                      for (final (argb, label) in accentPresets)
                         FrostedChoice(
                           value: argb,
                           label: label,
@@ -111,10 +100,52 @@ class SettingsThemePage extends StatelessWidget {
                             ),
                           ),
                         ),
+                      // 收藏过的自定义颜色直接列在这里：调色盘是候选池，
+                      // 常用的几个不该每次都要跳页去挑。
+                      for (final argb in settings.accentPalette)
+                        FrostedChoice(
+                          value: argb,
+                          label: '自定义 ${argbToHex(argb)}',
+                          selected: settings.accentColor == argb,
+                          leading: Container(
+                            width: 18,
+                            height: 18,
+                            decoration: ShapeDecoration(
+                              color: Color(argb),
+                              shape: AppShape.full,
+                            ),
+                          ),
+                        ),
+                      const FrostedChoice(
+                        value: accentOpenPaletteChoice,
+                        label: '打开自定义调色盘',
+                        subtitle: '自己调色相 / 饱和度 / 明度，或输入十六进制',
+                        leading: SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: GlyphIcon(FrostedGlyphs.palette, size: 18),
+                        ),
+                      ),
                     ],
                   );
+                  if (!context.mounted) return;
+                  if (picked == accentOpenPaletteChoice) {
+                    await openSettingsPalette(context);
+                    return;
+                  }
                   if (picked != null) await settings.setAccentColor(picked);
                 },
+              ),
+              FrostedListRow(
+                leading: const GlyphIcon(FrostedGlyphs.palette, size: 19),
+                title: const Text('自定义调色盘'),
+                subtitle: Text(
+                  settings.accentPalette.isEmpty
+                      ? '自己调任意强调色，收藏成常用色板'
+                      : '已收藏 ${settings.accentPalette.length} 色 · 点按即可换回',
+                ),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () => openSettingsPalette(context),
               ),
               FrostedListRow(
                 title: const Text('配色风格 (ColorStyle)'),

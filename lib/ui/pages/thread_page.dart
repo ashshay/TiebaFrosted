@@ -128,12 +128,10 @@ class _ThreadPageState extends State<ThreadPage> {
     _seedCommentSort();
     final postId = widget.initialPostId ?? 0;
     if (postId <= 0) {
-      // 默认倒序时从最后一页进，直接就是最新回复；正序 / 最热从第一页。
-      var page = 1;
-      if (_sortType == 1) {
-        page = await _resolveLastPage();
-        if (!mounted) return;
-      }
+      // 倒序：先把主楼与总页数取回来，再落到末页（最新回复）。
+      // 主楼留在列表最上面、滚动停在顶部，进贴永远从主帖开始看。
+      final page = _isDesc ? await _primeDescStart() : 1;
+      if (!mounted) return;
       await _load(page: page, reset: true);
       return;
     }
@@ -179,11 +177,14 @@ class _ThreadPageState extends State<ThreadPage> {
     return (floor: 0, postId: 0);
   }
 
-  /// 倒序起步时先问一次总页数，直接落在最后一页。
+  /// 倒序起步 / 刷新：先拉第 1 页拿主楼、帖子信息与总页数，返回末页页码。
   ///
-  /// 先拉第 1 页只为拿 `total_page`（顺带把主楼拿到手），失败就退回第 1 页，
-  /// 至少不会卡住。
-  Future<int> _resolveLastPage() async {
+  /// 倒序是按页码从末页往回翻的（服务端 `sortType` 只反转页内顺序，页码仍按正序
+  /// 编号），而末页那次请求不保证带回主楼——主楼只能从这一页留下来，否则进贴只剩
+  /// 一片评论、连楼主是谁都看不到。第 1 页的楼层本身是最旧的一批，倒序不要它们。
+  ///
+  /// 失败就退回第 1 页，至少不会卡住。
+  Future<int> _primeDescStart() async {
     try {
       final res = await context.read<TiebaRepo>().getThreadPage(
         threadId: widget.threadId,
@@ -193,11 +194,43 @@ class _ThreadPageState extends State<ThreadPage> {
         forumId: _forum.id > 0 ? _forum.id : widget.forumId,
         mark: widget.fromStore,
       );
+      if (!mounted) return 1;
+      setState(() {
+        if (res.thread.effectiveId > 0) _thread = res.thread;
+        if (res.forum.name.isNotEmpty) _forum = res.forum;
+        if (res.tbs.isNotEmpty) _tbs = res.tbs;
+        // 刷新时主楼内容可能已经改了，能拿到新的就换新的。
+        var first = res.firstFloorPost;
+        if (first == null) {
+          for (final post in res.posts) {
+            if (post.floor == 1) {
+              first = post;
+              break;
+            }
+          }
+        }
+        if (first != null) _firstFloor = first;
+        _pageInfo = res.page;
+      });
       final total = res.page.effectiveTotalPage;
       return total > 1 ? total : 1;
     } on Object {
       return 1;
     }
+  }
+
+  /// 下拉刷新。
+  ///
+  /// 正序 / 热门就是重取第一页；倒序要的是「最新的一批评论」——先问一次总页数
+  /// （顺带刷新主楼），再取末页，并把视口落在这批评论的开头。
+  Future<void> _refresh() async {
+    if (_isDesc) {
+      final last = await _primeDescStart();
+      if (!mounted) return;
+      await _load(page: last, reset: true, scrollToReplies: true);
+      return;
+    }
+    await _load(page: 1, reset: true);
   }
 
   /// 按楼层号找出它所在的页码：楼层在页内递增，直接二分。
@@ -1074,7 +1107,7 @@ class _ThreadPageState extends State<ThreadPage> {
         },
         child: FrostedRefresh(
           topInset: pageTopInset(context),
-          onRefresh: () => _load(page: 1, reset: true),
+          onRefresh: _refresh,
           child: _buildBody(
             context,
             scheme,
@@ -1236,14 +1269,29 @@ class _ThreadPageState extends State<ThreadPage> {
               ),
             )
           else if (_posts.isEmpty && !_loading)
-            const SliverToBoxAdapter(
+            // 主楼已经在了（倒序进贴会先拿到主楼），这时评论那一次请求失败
+            // 不该伪装成「还没有回复」——给一个真能重试的按钮。
+            SliverToBoxAdapter(
               child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: 14, vertical: 36),
-                child: FrostedEmpty(
-                  title: '还没有回复',
-                  message: '来做第一个评论的吧友吧',
-                  icon: FrostedGlyphs.comment,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 36,
                 ),
+                child: _error != null
+                    ? FrostedEmpty(
+                        title: '加载评论失败',
+                        message: _error!,
+                        icon: FrostedGlyphs.comment,
+                        action: FilledButton(
+                          onPressed: () => unawaited(_refresh()),
+                          child: const Text('重试'),
+                        ),
+                      )
+                    : const FrostedEmpty(
+                        title: '还没有回复',
+                        message: '来做第一个评论的吧友吧',
+                        icon: FrostedGlyphs.comment,
+                      ),
               ),
             )
           else

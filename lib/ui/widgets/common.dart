@@ -492,6 +492,7 @@ class FrostedAppBar extends StatelessWidget implements PreferredSizeWidget {
     this.leading,
     this.actions = const [],
     this.titleTextStyle,
+    this.titleSpacing,
     this.toolbarHeight,
     this.centerTitle = false,
     this.hidden = false,
@@ -503,6 +504,11 @@ class FrostedAppBar extends StatelessWidget implements PreferredSizeWidget {
   final Widget? leading;
   final List<Widget> actions;
   final TextStyle? titleTextStyle;
+
+  /// 标题与 leading / actions 之间的间距；不传时用 NavigationToolbar 的默认值
+  /// （16dp）。搜索页那种「返回键 + 搜索框 + 搜索」自己排一行的顶栏要把它压到 0，
+  /// 否则搜索框前面会白白多出十几 dp。
+  final double? titleSpacing;
   final double? toolbarHeight;
   final bool centerTitle;
   final bool hidden;
@@ -537,6 +543,7 @@ class FrostedAppBar extends StatelessWidget implements PreferredSizeWidget {
         title: title,
         actions: actions,
         centerTitle: centerTitle,
+        titleSpacing: titleSpacing,
         titleTextStyle: titleTextStyle,
         toolbarHeight: toolbarHeight,
         clipBehavior: Clip.none,
@@ -962,9 +969,12 @@ class FrostedSectionTitle extends StatelessWidget {
 }
 
 class FrostedSettingsGroup extends StatelessWidget {
-  const FrostedSettingsGroup({super.key, required this.children});
+  const FrostedSettingsGroup({super.key, required this.children, this.fill});
 
   final List<Widget> children;
+
+  /// 分组卡片的底色；不传时跟平台层级走（不透明）。带 alpha 时即为「微透玻璃」。
+  final Color? fill;
 
   @override
   Widget build(BuildContext context) {
@@ -972,6 +982,7 @@ class FrostedSettingsGroup extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 14),
       child: FrostedCard(
         padding: EdgeInsets.zero,
+        fill: fill,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

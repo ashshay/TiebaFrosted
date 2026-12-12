@@ -47,6 +47,26 @@ class SettingsCustomPage extends StatelessWidget {
               ),
             ],
           ),
+          const FrostedSectionTitle('信息流卡片'),
+          FrostedSettingsGroup(
+            children: [
+              FrostedListRow(
+                title: const Text('卡片左上显示吧名'),
+                subtitle: Text(
+                  settings.cardHeaderForumFirst
+                      ? '左上吧名（点进贴吧）· 右上用户名胶囊（点进主页）'
+                      : '左上用户名（点进主页）· 右上吧名胶囊（点进贴吧）',
+                ),
+                trailing: Switch(
+                  value: settings.cardHeaderForumFirst,
+                  onChanged: settings.setCardHeaderForumFirst,
+                ),
+                onPressed: () => settings.setCardHeaderForumFirst(
+                  !settings.cardHeaderForumFirst,
+                ),
+              ),
+            ],
+          ),
           const FrostedSectionTitle('内容精简'),
           FrostedSettingsGroup(
             children: [

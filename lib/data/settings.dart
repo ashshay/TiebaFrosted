@@ -8,6 +8,26 @@ import 'font_scale.dart';
 /// 特殊强调色值：跟随色相缓慢循环。
 const int accentHueCycle = -1;
 
+/// 自定义调色盘最多收几个颜色：满了之后新收的挤掉最早的那个。
+const int maxAccentPaletteColors = 12;
+
+/// 把调色盘整理成「不透明、去重、保序」的一串 ARGB。
+///
+/// 盘子里存的是候选强调色，[accentHueCycle]（-1）和 [accentColor] 的 Monet
+/// 哨兵值（0）都不是颜色，一律丢掉；alpha 一律补成 FF，强调色本身不透明。
+List<int> normalizeAccentPalette(Iterable<int> colors) {
+  final seen = <int>{};
+  final out = <int>[];
+  for (final color in colors) {
+    if (color <= 0) continue;
+    final argb = color | 0xFF000000;
+    if (!seen.add(argb)) continue;
+    out.add(argb);
+    if (out.length >= maxAccentPaletteColors) break;
+  }
+  return out;
+}
+
 /// 液态玻璃档位（关 / 标准 / 超高）。
 enum LiquidGlassLevel { off, standard, ultra }
 
@@ -150,6 +170,13 @@ class FrostedSettings extends ChangeNotifier {
   ColorStyle colorStyle = ColorStyle.soft; // vivid / tinted / soft / monochrome
   LiquidGlassLevel liquidGlass = LiquidGlassLevel.standard;
 
+  /// 自定义调色盘：用户在「外观 → 自定义调色盘」里收藏过的强调色（不透明 ARGB，
+  /// 最新的排最前）。
+  ///
+  /// 和 [accentColor] 分开存：盘子里的是候选，当前用哪一个仍由 [accentColor] 说
+  /// 了算，所以换色不会把收藏洗掉，收藏也不会偷偷改变当前主题。
+  List<int> accentPalette = const [];
+
   /// 全局界面圆角比例：0 = 全直角，1 = 设计默认，最高 1.5。
   ///
   /// 卡片、弹窗、面板、按钮、输入框、标签与固定底栏的上沿都按它缩放；
@@ -200,6 +227,15 @@ class FrostedSettings extends ChangeNotifier {
 
   /// 隐藏「动态」页入口：底栏收起动态格，推荐 / 关注 / 热榜信息流整格不再出现。
   bool hideFeedEntry = false;
+
+  /// 信息流卡片头部：吧名放左上还是放右上胶囊。
+  ///
+  /// `false`（默认）是「左上头像 + 昵称 + 时间，右上吧名胶囊」；`true` 反过来，
+  /// 左上换成吧名（点进贴吧），右上胶囊换成用户名（点进主页）。两边各自点自己
+  /// 那一侧的名字，开关一翻，点击目标跟着那一边的身份走。
+  ///
+  /// 只影响带吧名胶囊的卡片：吧页自己的列表本来就不挂吧名，保持默认排法。
+  bool cardHeaderForumFirst = false;
 
   /// 隐藏回帖功能：帖内回复输入条、楼层回复按钮与「回复此楼」菜单全部收起。
   bool hideReplyComposer = false;
@@ -308,6 +344,10 @@ class FrostedSettings extends ChangeNotifier {
   void _load() {
     darkMode = _prefs.getInt('dark_mode') ?? 0;
     accentColor = _prefs.getInt('accent_color') ?? 0;
+    final storedPalette = _prefs.getStringList('accent_palette');
+    accentPalette = storedPalette == null
+        ? const []
+        : normalizeAccentPalette(storedPalette.map(int.tryParse).nonNulls);
     final styleIdx = _prefs.getInt('color_style') ?? ColorStyle.soft.index;
     colorStyle =
         ColorStyle.values[styleIdx.clamp(0, ColorStyle.values.length - 1)];
@@ -361,6 +401,7 @@ class FrostedSettings extends ChangeNotifier {
     hideReply = _prefs.getBool('hide_reply') ?? false;
     hideMedia = _prefs.getBool('hide_media') ?? false;
     hideFeedEntry = _prefs.getBool('hide_feed_entry') ?? false;
+    cardHeaderForumFirst = _prefs.getBool('card_header_forum_first') ?? false;
     hideReplyComposer = _prefs.getBool('hide_reply_composer') ?? false;
     forumListSingle = _prefs.getBool('forum_list_single') ?? false;
     final commentIdx =
@@ -429,6 +470,39 @@ class FrostedSettings extends ChangeNotifier {
     notifyListeners();
     await _prefs.setInt('accent_color', value);
   }
+
+  /// 整盘覆盖（去重、补 alpha、封顶 [maxAccentPaletteColors]）。
+  Future<void> setAccentPalette(List<int> colors) async {
+    final next = normalizeAccentPalette(colors);
+    if (listEquals(next, accentPalette)) return;
+    accentPalette = next;
+    notifyListeners();
+    await _prefs.setStringList('accent_palette', [
+      for (final color in next) '$color',
+    ]);
+  }
+
+  /// 把 [argb] 收进调色盘，返回是否真的新增（已经在盘子里就是 false）。
+  ///
+  /// 最新的排最前：收藏通常紧接着就要用，放第一个最顺手；满了自然把最早的挤出去。
+  Future<bool> addAccentPaletteColor(int argb) async {
+    if (argb <= 0) return false;
+    final argb32 = argb | 0xFF000000;
+    if (accentPalette.contains(argb32)) return false;
+    await setAccentPalette([argb32, ...accentPalette]);
+    return true;
+  }
+
+  Future<void> removeAccentPaletteColor(int argb) async {
+    final argb32 = argb | 0xFF000000;
+    if (!accentPalette.contains(argb32)) return;
+    await setAccentPalette([
+      for (final color in accentPalette)
+        if (color != argb32) color,
+    ]);
+  }
+
+  Future<void> clearAccentPalette() => setAccentPalette(const []);
 
   Future<void> setColorStyle(ColorStyle value) async {
     if (colorStyle == value) return;
@@ -655,6 +729,14 @@ class FrostedSettings extends ChangeNotifier {
     hideFeedEntry = value;
     notifyListeners();
     await _prefs.setBool('hide_feed_entry', value);
+  }
+
+  /// 切换信息流卡片头部的排法：吧名在左上，或用户名在左上。
+  Future<void> setCardHeaderForumFirst(bool value) async {
+    if (cardHeaderForumFirst == value) return;
+    cardHeaderForumFirst = value;
+    notifyListeners();
+    await _prefs.setBool('card_header_forum_first', value);
   }
 
   Future<void> setHideReplyComposer(bool value) async {

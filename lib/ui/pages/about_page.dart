@@ -5,6 +5,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import '../../data/updater.dart';
 import '../routes.dart';
 import '../widgets/common.dart';
 import '../widgets/glyphs.dart';
@@ -98,6 +99,14 @@ class _AboutPageState extends State<AboutPage> {
           const FrostedSectionTitle('开源与致谢'),
           FrostedSettingsGroup(
             children: [
+              FrostedListRow(
+                leading: const GlyphIcon(FrostedGlyphs.link, size: 19),
+                title: const Text('本项目 GitHub 主页'),
+                subtitle: const Text('源码、Issue 与更新日志'),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () =>
+                    openExternalUrl(context, FrostedUpdater.repoUrl),
+              ),
               FrostedListRow(
                 title: const Text('源工程 TiebaLite'),
                 subtitle: const Text('GPL-3.0 · 协议与容错规则参照'),
