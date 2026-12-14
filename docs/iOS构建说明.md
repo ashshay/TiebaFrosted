@@ -10,6 +10,7 @@ Android 目录与主分支保持一致，iOS 相关改动不影响 Android 产�
 | `ios/` | Flutter iOS 平台工程（Runner、xcworkspace、xcassets、Swift 桥接） |
 | `ios/Runner.xcodeproj` | `IPHONEOS_DEPLOYMENT_TARGET = 15.0`，插件走 Swift Package Manager（无 Podfile） |
 | `ios/Runner/TiebaWebSession.swift` | `frosted/cookies` 通道：读 / 注入 / 清理贴吧 Cookie（WKWebView 共享 cookie store） |
+| `ios/Runner/TiebaNativeHttp.swift` | `frosted/http` 通道：走系统 `URLSession` 执行 Dio/更新请求，与 WKWebView 共用代理与网络栈 |
 | `.github/workflows/ios.yml` | macOS runner：`flutter build ios --release --no-codesign` → 打包未签名 IPA |
 
 ## 构建产物
@@ -50,6 +51,7 @@ zip -qry TiebaFrosted-unsigned.ipa Payload
 | 通道 | Android | iOS |
 | --- | --- | --- |
 | `frosted/cookies` | ✅ | ✅ `TiebaWebSession.swift` |
+| `frosted/http`（原生网络栈） | —（直走 `dart:io`） | ✅ `TiebaNativeHttp.swift`（`URLSession`） |
 | `frosted/media`（存图 / 存视频） | ✅ | 未实现，Dart 侧抛 `MissingPluginException` 后由调用方降级 |
 | `frosted/browser` / `frosted/share` / `frosted/official` / `frosted/scheduler` | ✅ | 未实现，Dart 侧静默降级 |
 

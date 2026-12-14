@@ -12,6 +12,8 @@ import 'package:flutter/widgets.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'native_http.dart';
+
 const Map<String, String> tiebaImageHeaders = {
   'User-Agent': 'bdtb for Android 12.64.1.1',
   'Referer': 'https://tieba.baidu.com/',
@@ -98,7 +100,7 @@ class TiebaImageCache {
       maxRedirects: 5,
       validateStatus: (status) => status != null && status < 500,
     ),
-  );
+  )..httpClientAdapter = createFrostedHttpAdapter();
 
   final int maxMemoryBytes;
   final int maxSingleMemoryEntryBytes;
