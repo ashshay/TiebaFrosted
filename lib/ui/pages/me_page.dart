@@ -100,7 +100,7 @@ class _MePageState extends State<MePage> {
     // iOS 保守模式：不下载 / 解码头像，也不做 Image.toByteData 回读，
     // 光晕和头像同色系配色直接用主题强调色。1.4.5 起这条取色链只在
     // 登录后的「我的」页会走，先摘掉它验证闪退。
-    if (frostedSafeRendering) {
+    if (frostedSafeRendering && !iosRestoreAvatarPalette) {
       _seedPortrait = portrait;
       _avatarSeed = null;
       return;
@@ -201,8 +201,13 @@ class _MePageState extends State<MePage> {
     final dockInset = shellBottomInset(context);
     final scheme = context.colorScheme;
     final safe = frostedSafeRendering;
+    final showAura = !safe || iosRestoreAura;
 
-    _syncAvatarSeed(avatar);
+    // 取色恢复测试：只有「我的」页真正可见时才起解码 / 回读，
+    // 避免切到首页时就在后台跑这条链。
+    if (!safe || (iosRestoreAvatarPalette && Visibility.of(context))) {
+      _syncAvatarSeed(avatar);
+    }
     final palette = AvatarPalette.fromSeed(
       _avatarSeed,
       fallback: scheme.primary,
@@ -220,7 +225,7 @@ class _MePageState extends State<MePage> {
           onRefresh: _loadProfile,
           child: LayoutBuilder(
             builder: (context, viewport) {
-              if (!safe) {
+              if (showAura) {
                 _scheduleAuraMeasure(
                   viewportHeight: viewport.maxHeight,
                   topInset: topInset,
@@ -248,7 +253,7 @@ class _MePageState extends State<MePage> {
                           key: _layoutKey,
                           clipBehavior: Clip.none,
                           children: [
-                            if (!safe)
+                            if (showAura)
                               Positioned(
                                 left: 0,
                                 right: 0,
@@ -689,6 +694,7 @@ class _HaloAvatar extends StatelessWidget {
       value: dark ? 0.86 : 0.92,
     );
     final safe = frostedSafeRendering;
+    final minimal = safe && !iosRestoreAvatarShadow;
     final avatar = Container(
       width: size,
       height: size,
@@ -699,7 +705,7 @@ class _HaloAvatar extends StatelessWidget {
         border: Border.all(
           color: const Color(0xFFFFFFFF).withValues(alpha: dark ? 0.16 : 0.80),
         ),
-        boxShadow: safe
+        boxShadow: minimal
             ? const []
             : [
                 BoxShadow(

@@ -50,11 +50,12 @@ class GlassPanel extends StatelessWidget {
     final safe = frostedSafeRendering;
     final base =
         tint ?? (dark ? scheme.surfaceContainerHigh : scheme.surfaceBright);
+    final minimal = safe && !iosRestoreGlass;
 
     // iOS 保守模式：整块玻璃退化成「圆角矩形 + 半透明纯色 + 1px 细边」。
     // 不建超椭圆/圆角裁剪图层，不挂带 MaskFilter.blur 的渐变描边，也不投 BoxShadow。
     // 只留所有页面都在用的普通 BoxDecoration，先把「我的」页闪退压下去。
-    if (safe) {
+    if (minimal) {
       return DecoratedBox(
         decoration: BoxDecoration(
           color: base.withValues(alpha: dark ? 0.54 : 0.68),

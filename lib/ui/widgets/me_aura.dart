@@ -49,7 +49,7 @@ class MeAura extends StatelessWidget {
     // 也不叠 ImageFiltered / ShaderMask 图层。目前「我的」页在 iOS 上
     // 根本不会挂 MeAura，这里只是兜底，避免别处复用时又走回重绘制路径。
     final safe = frostedSafeRendering;
-    if (safe) {
+    if (safe && !iosRestoreAura) {
       final wash = palette.variant(
         saturation: dark ? 0.58 : 0.50,
         value: dark ? 0.90 : 0.97,

@@ -23,3 +23,17 @@ import 'package:flutter/foundation.dart'
 /// 桌面与 Android 保持原样。确认 iOS 稳定后再逐步把视觉加回来。
 bool get frostedSafeRendering =>
     !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
+/// 仅排查分支使用的单路径恢复开关；默认全部保守。
+///
+/// 诊断分支把 `defaultValue` 各自改成 `aura` / `glass` / `palette` / `shadow`，
+/// 每次只把「我的」页的一条 1.4.5 绘制路径放回去，用来定位闪退根因。
+/// 正式版本保持默认空串（全部保守）。
+const String iosMeRestore = String.fromEnvironment(
+  'IOS_ME_RESTORE',
+  defaultValue: '',
+);
+bool get iosRestoreAura => iosMeRestore == 'aura';
+bool get iosRestoreGlass => iosMeRestore == 'glass';
+bool get iosRestoreAvatarPalette => iosMeRestore == 'palette';
+bool get iosRestoreAvatarShadow => iosMeRestore == 'shadow';
