@@ -60,6 +60,9 @@ class GlassPanel extends StatelessWidget {
         decoration: BoxDecoration(
           color: base.withValues(alpha: dark ? 0.54 : 0.68),
           borderRadius: BorderRadius.circular(corner),
+          boxShadow: iosRestoreGlassShadow && shadows.isNotEmpty
+              ? shadows
+              : null,
           border: Border.all(
             color: const Color(
               0xFFFFFFFF,
