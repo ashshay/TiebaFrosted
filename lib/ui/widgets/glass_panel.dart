@@ -91,17 +91,6 @@ class GlassPanel extends StatelessWidget {
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        if (shadows.isNotEmpty)
-          Positioned.fill(
-            child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(corner),
-                  boxShadow: shadows,
-                ),
-              ),
-            ),
-          ),
         if (frost > 0)
           Positioned.fill(
             child: IgnorePointer(
@@ -140,18 +129,6 @@ class GlassPanel extends StatelessWidget {
                       ),
                     ),
                 ],
-              ),
-            ),
-          ),
-        ),
-        Positioned.fill(
-          child: IgnorePointer(
-            child: CustomPaint(
-              painter: GlassRimPainter(
-                corner: corner,
-                dark: dark,
-                strength: rim,
-                roundedRect: safe,
               ),
             ),
           ),
