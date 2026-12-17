@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter, MaskFilter, BlurStyle;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -208,7 +208,6 @@ class GlassRimPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = dark ? 0.9 : 1.0
       // 描边先被自己糊掉半个像素：边是「光在玻璃上的转折」，不是一条线。
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 0.7)
       ..shader = LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
