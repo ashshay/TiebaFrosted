@@ -47,15 +47,31 @@ class GlassPanel extends StatelessWidget {
     final scheme = context.colorScheme;
     final dark = scheme.brightness == Brightness.dark;
     final corner = context.corner(radius);
-    // iOS：超椭圆在 Impeller 上有绘制异常/崩溃报告（flutter#174100），
-    // 这一页的玻璃面板改用圆角矩形——差几像素的圆角，换掉一条会崩的路径。
     final safe = frostedSafeRendering;
-    final radiusBorder = BorderRadius.circular(corner);
-    final shape = RoundedSuperellipseBorder(
-      borderRadius: radiusBorder,
-    );
     final base =
         tint ?? (dark ? scheme.surfaceContainerHigh : scheme.surfaceBright);
+
+    // iOS 保守模式：整块玻璃退化成「圆角矩形 + 半透明纯色 + 1px 细边」。
+    // 不建超椭圆/圆角裁剪图层，不挂带 MaskFilter.blur 的渐变描边，也不投 BoxShadow。
+    // 只留所有页面都在用的普通 BoxDecoration，先把「我的」页闪退压下去。
+    if (safe) {
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          color: base.withValues(alpha: dark ? 0.54 : 0.68),
+          borderRadius: BorderRadius.circular(corner),
+          border: Border.all(
+            color: const Color(
+              0xFFFFFFFF,
+            ).withValues(alpha: dark ? 0.12 : 0.60),
+            width: 1,
+          ),
+        ),
+        child: Padding(padding: padding, child: child),
+      );
+    }
+
+    final radiusBorder = BorderRadius.circular(corner);
+    final shape = RoundedSuperellipseBorder(borderRadius: radiusBorder);
     final glow = accent;
 
     final fill = DecoratedBox(
@@ -152,7 +168,10 @@ class GlassPanel extends StatelessWidget {
     required Widget child,
   }) {
     if (safe) return ClipRRect(borderRadius: radius, child: child);
-    return ClipPath(clipper: ShapeBorderClipper(shape: shape), child: child);
+    return ClipPath(
+      clipper: ShapeBorderClipper(shape: shape),
+      child: child,
+    );
   }
 }
 
@@ -221,7 +240,9 @@ class GlassRimPainter extends CustomPainter {
         RRect.fromRectAndRadius(inner, Radius.circular(innerRound)),
       );
     } else {
-      canvas.clipRSuperellipse(AppRadius.all(innerRound).toRSuperellipse(inner));
+      canvas.clipRSuperellipse(
+        AppRadius.all(innerRound).toRSuperellipse(inner),
+      );
     }
 
     // 2) 顶面高光带：玻璃的第一折射面，越靠上越亮。

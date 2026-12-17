@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
 import '../../data/image_cache.dart';
+import '../render_safety.dart';
 import '../theme.dart';
 import 'remote_image.dart';
 
@@ -150,6 +151,8 @@ class AvatarPaletteCache {
 
   /// 取头像主色；取不到（网络失败、灰度头像、解码失败）时返回 `null`。
   Future<Color?> colorFor(String rawUrl) {
+    // iOS 保守模式：不做图片下载 / 解码 / GPU 回读，直接交给主题色兜底。
+    if (frostedSafeRendering) return Future<Color?>.value();
     final url = tiebaAvatarUrl(rawUrl);
     if (url.isEmpty) return Future<Color?>.value();
     final hit = peek(url);

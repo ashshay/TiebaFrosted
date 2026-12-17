@@ -13,6 +13,7 @@ import '../../data/store.dart';
 import '../../data/tab_cache.dart';
 import '../avatar_actions.dart';
 import '../chrome.dart';
+import '../render_safety.dart';
 import '../routes.dart';
 import '../theme.dart';
 import '../widgets/avatar_palette.dart';
@@ -96,6 +97,14 @@ class _MePageState extends State<MePage> {
   /// 命中缓存时同步落值，本次 build 就能用上，不会先闪一下主题色；
   /// 没命中则先按主题色画，取色回来后再 setState 换成头像的颜色。
   void _syncAvatarSeed(String portrait) {
+    // iOS 保守模式：不下载 / 解码头像，也不做 Image.toByteData 回读，
+    // 光晕和头像同色系配色直接用主题强调色。1.4.5 起这条取色链只在
+    // 登录后的「我的」页会走，先摘掉它验证闪退。
+    if (frostedSafeRendering) {
+      _seedPortrait = portrait;
+      _avatarSeed = null;
+      return;
+    }
     if (_seedPortrait == portrait) return;
     _seedPortrait = portrait;
     final cached = AvatarPaletteCache.instance.peek(portrait);
@@ -191,6 +200,7 @@ class _MePageState extends State<MePage> {
     final topInset = MediaQuery.paddingOf(context).top;
     final dockInset = shellBottomInset(context);
     final scheme = context.colorScheme;
+    final safe = frostedSafeRendering;
 
     _syncAvatarSeed(avatar);
     final palette = AvatarPalette.fromSeed(
@@ -210,11 +220,13 @@ class _MePageState extends State<MePage> {
           onRefresh: _loadProfile,
           child: LayoutBuilder(
             builder: (context, viewport) {
-              _scheduleAuraMeasure(
-                viewportHeight: viewport.maxHeight,
-                topInset: topInset,
-                bottomInset: dockInset,
-              );
+              if (!safe) {
+                _scheduleAuraMeasure(
+                  viewportHeight: viewport.maxHeight,
+                  topInset: topInset,
+                  bottomInset: dockInset,
+                );
+              }
               final auraTop = _auraTop ?? -(topInset + 16);
               final auraHeight = _auraHeight ?? (topInset + 16 + 216);
               return SingleChildScrollView(
@@ -236,25 +248,25 @@ class _MePageState extends State<MePage> {
                           key: _layoutKey,
                           clipBehavior: Clip.none,
                           children: [
-                            Positioned(
-                              left: 0,
-                              right: 0,
-                              top: auraTop,
-                              height: auraHeight,
-                              // 横向铺满内容区：OverflowBox 把光晕拉开到内容区全宽
-                              // （平板有侧栏时就是侧栏右边那一块），避免在内容列
-                              // 边缘切出一条硬边。
-                              child: OverflowBox(
-                                alignment: Alignment.topCenter,
-                                minWidth: viewport.maxWidth,
-                                maxWidth: viewport.maxWidth,
-                                child: MeAura(
-                                  palette: palette,
-                                  // iOS 保守绘制时靠这个底色收口（不起 ShaderMask 图层）。
-                                  fadeTo: SurfaceLevel.page.colorOf(scheme),
+                            if (!safe)
+                              Positioned(
+                                left: 0,
+                                right: 0,
+                                top: auraTop,
+                                height: auraHeight,
+                                // 横向铺满内容区：OverflowBox 把光晕拉开到内容区全宽
+                                // （平板有侧栏时就是侧栏右边那一块），避免在内容列
+                                // 边缘切出一条硬边。
+                                child: OverflowBox(
+                                  alignment: Alignment.topCenter,
+                                  minWidth: viewport.maxWidth,
+                                  maxWidth: viewport.maxWidth,
+                                  child: MeAura(
+                                    palette: palette,
+                                    fadeTo: SurfaceLevel.page.colorOf(scheme),
+                                  ),
                                 ),
                               ),
-                            ),
                             Column(
                               key: const ValueKey('me-page-content'),
                               mainAxisSize: MainAxisSize.min,
@@ -676,6 +688,7 @@ class _HaloAvatar extends StatelessWidget {
       saturation: dark ? 0.68 : 0.58,
       value: dark ? 0.86 : 0.92,
     );
+    final safe = frostedSafeRendering;
     final avatar = Container(
       width: size,
       height: size,
@@ -686,17 +699,19 @@ class _HaloAvatar extends StatelessWidget {
         border: Border.all(
           color: const Color(0xFFFFFFFF).withValues(alpha: dark ? 0.16 : 0.80),
         ),
-        boxShadow: [
-          BoxShadow(
-            color: halo.withValues(alpha: dark ? 0.42 : 0.34),
-            blurRadius: 14,
-          ),
-          BoxShadow(
-            color: halo.withValues(alpha: dark ? 0.26 : 0.20),
-            blurRadius: 30,
-            spreadRadius: 4,
-          ),
-        ],
+        boxShadow: safe
+            ? const []
+            : [
+                BoxShadow(
+                  color: halo.withValues(alpha: dark ? 0.42 : 0.34),
+                  blurRadius: 14,
+                ),
+                BoxShadow(
+                  color: halo.withValues(alpha: dark ? 0.26 : 0.20),
+                  blurRadius: 30,
+                  spreadRadius: 4,
+                ),
+              ],
       ),
       child: Avatar(url: url, size: size - 4),
     );

@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride, TargetPlatform;
 import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tieba_frosted/ui/theme.dart';
@@ -23,6 +25,15 @@ Uint8List _rgba(int width, int height, Color Function(int x, int y) pixel) {
 }
 
 void main() {
+  test('iOS 保守模式不解码头像取色，直接返回 null 走主题色', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    expect(
+      await AvatarPaletteCache.instance.colorFor('tb.1.should-not-decode'),
+      isNull,
+    );
+  });
+
   group('头像主色提取', () {
     test('整片同色时取其本身', () {
       const magenta = Color(0xFFFF00FF);

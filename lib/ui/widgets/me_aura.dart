@@ -45,8 +45,29 @@ class MeAura extends StatelessWidget {
     final dark = context.scheme.brightness == Brightness.dark;
     final blur = context.select<FrostedSettings, bool>((s) => s.blurEffects);
     final layers = atmosphereLayers(palette, dark: dark, strength: strength);
-    // iOS：整段合成在一个 painter 里完成，不叠 ImageFiltered / ShaderMask 图层。
+    // iOS 保守模式：整个光晕退成一层普通线性渐变，不跑 CustomPainter，
+    // 也不叠 ImageFiltered / ShaderMask 图层。目前「我的」页在 iOS 上
+    // 根本不会挂 MeAura，这里只是兜底，避免别处复用时又走回重绘制路径。
     final safe = frostedSafeRendering;
+    if (safe) {
+      final wash = palette.variant(
+        saturation: dark ? 0.58 : 0.50,
+        value: dark ? 0.90 : 0.97,
+        alpha: dark ? 0.30 : 0.34,
+      );
+      final end = (fadeTo ?? context.scheme.surface).withValues(alpha: 0);
+      return IgnorePointer(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [wash, end],
+            ),
+          ),
+        ),
+      );
+    }
 
     Widget band = CustomPaint(
       painter: _AuraPainter(

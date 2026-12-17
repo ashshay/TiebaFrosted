@@ -58,22 +58,39 @@ zip -qry TiebaFrosted-unsigned.ipa Payload
 也就是说：iOS 版目前能登录（网页登录抓 Cookie、粘贴 BDUSS 登录）、浏览、发帖回帖；
 保存到相册、系统分享、跳官方贴吧、原生定时签到这几项在 iOS 上是降级状态，后续按需补 Swift 实现。
 
-## 渲染：iOS 关掉了 Impeller（1.5.0 起）
+## 渲染：iOS 的 Impeller 不能关，改用 Dart 侧保守模式
 
-`ios/Runner/Info.plist` 里加了 `FLTEnableImpeller = false`，让 iOS 跟 Android 一样走 Skia。
+> 更正（1.5.1 起）：1.5.0 在 `Info.plist` 里写的 `FLTEnableImpeller = false` **没有作用**。
+> Flutter 在 2025-02-25 就停止读取这个键了，iOS 自 3.27 起只支持 Impeller，没有 Skia
+> 可退（见 [Impeller 文档](https://docs.flutter.dev/perf/impeller)）。所以 1.5.0 实际
+> 生效的只有下文的 Dart 兜底，闪退没有修好。1.5.1 已把这个无效键从 plist 删除。
 
-原因是「切到『我的』页闪退」这个 iOS 专属问题：那一页会把头像取色光晕（五层大半径
-径向渐变）再套一层 `ImageFiltered` 模糊，最后用 `ShaderMask(dstIn)` 收边。这套组合在
-Impeller 上要开离屏图层再回读，对应的公开问题有
-[flutter#130765](https://github.com/flutter/flutter/issues/130765)（saveLayer + blur 的裁剪 / tile mode）、
-[flutter#139449](https://github.com/flutter/flutter/issues/139449)（带 `ImageFilter.blur` 的页面）、
-[flutter#174100](https://github.com/flutter/flutter/issues/174100)（超椭圆绘制异常）。
+「切到『我的』页闪退」只在登录后的 iOS 上出现，游客态和其它页面都正常。1.4.5 重做
+「我的」页时，给登录态加了三条其它页面不走的绘制路径：
 
-代码里还配了一层兜底（`lib/ui/render_safety.dart` 的 `frostedSafeRendering`）：
+1. 头像取色（`AvatarPaletteCache`）：下载头像后用 `instantiateImageCodecWithSize`
+   解码，再 `Image.toByteData(rawRgba)` 在 GPU 上回读像素、按色相分桶取主色；
+2. `MeAura`：五层大半径径向渐变的自绘光晕，外层再套 `ImageFiltered` 模糊与
+   `ShaderMask(dstIn)` 收边；
+3. `GlassPanel`：半透明渐变底 + 带 `MaskFilter.blur` 的渐变描边（`GlassRimPainter`）
+   + 超椭圆裁剪。
 
-- `MeAura` 在 iOS 上不叠 `ImageFiltered` / `ShaderMask`，改成在同一个 painter 里画
-  「透明 → 页面底色」的纵向收口；
-- `GlassPanel` 在 iOS 上用圆角矩形代替超椭圆裁剪与描边。
+这些在 Android / Windows 上跑了几个版本都正常，只会在 iOS（唯一后端 Impeller）上崩。
+公开问题里有过相近的 Impeller 崩溃记录，例如
+[flutter#188019](https://github.com/flutter/flutter/issues/188019)（渐变 `drawRect` 在
+`RenderPassMTL::SetPipeline` 崩溃）、
+[flutter#130765](https://github.com/flutter/flutter/issues/130765)（saveLayer + blur）、
+[flutter#180974](https://github.com/flutter/flutter/issues/180974)（`MaskFilter.blur`）。
 
-两处都只在 iOS 生效，Android / Windows 的视觉效果不变。哪天确认 Impeller 修好了，
-把 plist 里那条删掉、`frostedSafeRendering` 一并去掉就能回到原来的绘制路径。
+`lib/ui/render_safety.dart` 的 `frostedSafeRendering` 在 iOS 上打开「保守模式」，把这三条
+路径从登录后的「我的」页整条摘掉（只看平台，Android / Windows 视觉不变）：
+
+- `MePage` 不构建 `MeAura`（光晕、`ImageFiltered`、`ShaderMask` 全部不出现），并跳过
+  光晕几何测量；
+- 不调用头像取色：`AvatarPaletteCache.colorFor` 直接返回 `null`，用主题强调色兜底；
+- `GlassPanel` 退化成圆角矩形 + 半透明纯色 + 1px 细边，不再有 `CustomPaint` /
+  `MaskFilter.blur` / 超椭圆 / `BoxShadow`；
+- 头像外圈不加 `BoxShadow` 柔光。
+
+保留的只有普通容器、圆角矩形、纯色/普通渐变和图片。测试包（1.5.1+2028）就是用来验证
+这一版是否还闪退；稳定后再逐项加回视觉。

@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride, TargetPlatform;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -278,6 +280,48 @@ void main() {
       final bottomGap = (viewportSize.height - dockInset) - rect.bottom;
       expect(topGap, greaterThan(16));
       expect((topGap - bottomGap).abs(), lessThanOrEqualTo(1.5));
+    });
+  });
+
+  group('MePage iOS 保守模式', () {
+    testWidgets('不再挂光晕，资料卡退化成无 CustomPaint 的圆角卡片', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        TabSnapshotCache.instance.configureForTesting(() async => null);
+        const viewportSize = Size(412, 915);
+        const safePadding = EdgeInsets.only(top: 44, bottom: 24);
+        tester.view.physicalSize = viewportSize;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          await _buildHost(
+            loggedIn: true,
+            size: viewportSize,
+            padding: safePadding,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1.4.5 引入的三条非通用绘制路径在 iOS 上全部不出现：
+        // 光晕（MeAura / CustomPaint）、玻璃描边（GlassRimPainter）与头像取色光晕。
+        expect(find.byType(MeAura), findsNothing);
+        expect(find.byType(GlassPanel), findsOneWidget);
+        expect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is CustomPaint && widget.painter is GlassRimPainter,
+          ),
+          findsNothing,
+        );
+
+        // 资料与分组照常显示，页面不因保守绘制缺内容。
+        expect(find.text('我的内容'), findsOneWidget);
+        expect(find.text('账号与设置'), findsOneWidget);
+        expect(find.text('全部设置'), findsOneWidget);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
     });
   });
 }
