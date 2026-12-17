@@ -144,18 +144,6 @@ class GlassPanel extends StatelessWidget {
             ),
           ),
         ),
-        Positioned.fill(
-          child: IgnorePointer(
-            child: CustomPaint(
-              painter: GlassRimPainter(
-                corner: corner,
-                dark: dark,
-                strength: rim,
-                roundedRect: safe,
-              ),
-            ),
-          ),
-        ),
         Padding(padding: padding, child: child),
       ],
     );

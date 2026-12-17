@@ -31,9 +31,10 @@ bool get frostedSafeRendering =>
 /// 正式版本保持默认空串（全部保守）。
 const String iosMeRestore = String.fromEnvironment(
   'IOS_ME_RESTORE',
-  defaultValue: '',
+  defaultValue: 'glassnorim',
 );
 bool get iosRestoreAura => iosMeRestore == 'aura';
-bool get iosRestoreGlass => iosMeRestore == 'glass';
+bool get iosRestoreGlass =>
+    iosMeRestore == 'glass' || iosMeRestore == 'glassnorim';
 bool get iosRestoreAvatarPalette => iosMeRestore == 'palette';
 bool get iosRestoreAvatarShadow => iosMeRestore == 'shadow';
