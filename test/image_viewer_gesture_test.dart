@@ -46,6 +46,7 @@ Future<void> _pumpViewer(
   List<RichImageNode> images = _images,
   int initialIndex = 0,
   bool hasMore = false,
+  bool eagerLoadMore = false,
   ImageBatchLoader? onLoadMore,
 }) async {
   SharedPreferences.setMockInitialValues({});
@@ -79,6 +80,7 @@ Future<void> _pumpViewer(
                       images: images,
                       initialIndex: initialIndex,
                       hasMore: hasMore,
+                      eagerLoadMore: eagerLoadMore,
                       onLoadMore: onLoadMore,
                     ),
                   ),
@@ -458,5 +460,64 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(find.text('正在加载后面的图片…'), findsNothing);
+  });
+
+  testWidgets('eagerLoadMore 开启时即使点开第一张也立即补齐整帖其余图片并可顺序连翻', (
+    tester,
+  ) async {
+    var calls = 0;
+    const extra1 = RichImageNode(url: '', originUrl: '', width: 300, height: 200);
+    const extra2 = RichImageNode(url: '', originUrl: '', width: 300, height: 200);
+    await _pumpViewer(
+      tester,
+      images: _threeImages,
+      initialIndex: 0,
+      hasMore: true,
+      eagerLoadMore: true,
+      onLoadMore: () async {
+        calls++;
+        return (images: const [extra1, extra2], hasMore: false);
+      },
+    );
+    await tester.pumpAndSettle();
+
+    expect(calls, 1, reason: '点开第 1 张（远离末尾）也应立刻预拉全帖图片');
+    expect(_pager(tester).page, closeTo(0, 0.001), reason: '当前位置不跳变');
+    expect(find.text('1 / 5'), findsOneWidget);
+
+    for (var step = 1; step <= 4; step++) {
+      await tester.drag(
+        find.byType(InteractiveViewer).last,
+        const Offset(-300, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(_pager(tester).page, closeTo(step, 0.001));
+      expect(find.text('${step + 1} / 5'), findsOneWidget);
+    }
+  });
+
+  testWidgets('停在末尾加载页时若整帖再无新图，自动退回最后一张不越界', (tester) async {
+    final pending = Completer<({List<RichImageNode> images, bool hasMore})>();
+    await _pumpViewer(
+      tester,
+      images: _images,
+      initialIndex: 1,
+      hasMore: true,
+      eagerLoadMore: true,
+      onLoadMore: () => pending.future,
+    );
+    await tester.pump();
+
+    await tester.drag(
+      find.byType(InteractiveViewer).last,
+      const Offset(-300, 0),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('加载中'), findsOneWidget);
+
+    pending.complete((images: const <RichImageNode>[], hasMore: false));
+    await tester.pumpAndSettle();
+    expect(_pager(tester).page, closeTo(1, 0.001));
+    expect(find.text('2 / 2'), findsOneWidget);
   });
 }

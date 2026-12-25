@@ -63,19 +63,19 @@ Future<T?> openDetail<T>(
     return pushPage<T>(context, page, dragBack: resolved);
   }
   if (pane.owns(context)) {
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final host = PredictiveBackHost(child: page);
     return Navigator.of(context).push<T>(
       context.isM3
           ? SharedAxisPageRoute<T>(
-              builder: (_) => page,
+              builder: (_) => host,
               dragBackEnabled: resolved,
-              reduceMotion:
-                  MediaQuery.maybeDisableAnimationsOf(context) ?? false,
+              reduceMotion: reduceMotion,
             )
-          : CardPageRoute<T>(
-              builder: (_) => page,
+          : _FrostedCardPageRoute<T>(
+              builder: (_) => host,
               dragBackEnabled: resolved,
-              reduceMotion:
-                  MediaQuery.maybeDisableAnimationsOf(context) ?? false,
+              reduceMotion: reduceMotion,
             ),
     );
   }
@@ -89,34 +89,42 @@ Future<T?> openDetail<T>(
 /// 轻量半透明看图路由：淡入 + 轻缩放，配合看图器下拉跟手关闭实时透出底层页面。
 Future<T?> pushLightboxPage<T>(BuildContext context, Widget page) {
   final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-  return Navigator.of(context).push<T>(
-    _FrostedLightboxRoute<T>(
-      opaque: false,
-      barrierColor: null,
-      transitionDuration: disableAnim
-          ? Duration.zero
-          : const Duration(milliseconds: 220),
-      reverseTransitionDuration: disableAnim
-          ? Duration.zero
-          : const Duration(milliseconds: 190),
-      pageBuilder: (_, _, _) => PredictiveBackHost(child: page),
-      transitionsBuilder: (context, animation, _, child) {
-        if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
-          return child;
-        }
-        final curved = CurvedAnimation(
-          parent: animation,
-          curve: Curves.easeOutCubic,
-          reverseCurve: Curves.easeInCubic,
-        );
-        final scale = Tween<double>(begin: 0.94, end: 1.0).animate(curved);
-        return FadeTransition(
-          opacity: curved,
-          child: ScaleTransition(scale: scale, child: child),
-        );
-      },
-    ),
+  late final _FrostedLightboxRoute<T> route;
+  route = _FrostedLightboxRoute<T>(
+    opaque: false,
+    barrierColor: null,
+    reduceMotion: disableAnim,
+    transitionDuration: disableAnim
+        ? Duration.zero
+        : const Duration(milliseconds: 220),
+    reverseTransitionDuration: disableAnim
+        ? Duration.zero
+        : const Duration(milliseconds: 190),
+    pageBuilder: (_, _, _) => PredictiveBackHost(child: page),
+    transitionsBuilder: (context, animation, _, child) {
+      if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
+        return child;
+      }
+      return AnimatedBuilder(
+        animation: animation,
+        child: child,
+        builder: (context, inner) {
+          final raw = animation.value.clamp(0.0, 1.0);
+          final t = (route.predictiveInProgress || route.linearClose)
+              ? raw
+              : (animation.status == AnimationStatus.reverse
+                    ? Curves.easeInCubic.transform(raw)
+                    : Curves.easeOutCubic.transform(raw));
+          final scale = 0.94 + 0.06 * t;
+          return Opacity(
+            opacity: t,
+            child: Transform.scale(scale: scale, child: inner),
+          );
+        },
+      );
+    },
   );
+  return Navigator.of(context).push<T>(route);
 }
 
 Future<T?> openDialog<T>(BuildContext context, Widget child) =>
@@ -154,9 +162,11 @@ class _FrostedCardPageRoute<T> extends CardPageRoute<T> {
   }
 }
 
-/// 看图器路由的预测性返回提交：直接从当前进度 pop 淡出，避免默认实现
-/// `reverse(from: 1.0)` 造成画面先闪回不透明再退出。
-class _FrostedLightboxRoute<T> extends PageRouteBuilder<T> {
+/// 看图器路由：接入 [PredictiveBackMotion]，在系统或国产 ROM 边缘兜底触发
+/// 预测性返回时 1:1 缩放淡出跟手，提交直接从当前进度收尾不回跳，消除看图页
+/// 右缘返回无目标可接管的死区。
+class _FrostedLightboxRoute<T> extends PageRouteBuilder<T>
+    with PredictiveBackMotion<T> {
   _FrostedLightboxRoute({
     required super.pageBuilder,
     required super.transitionsBuilder,
@@ -164,13 +174,21 @@ class _FrostedLightboxRoute<T> extends PageRouteBuilder<T> {
     super.reverseTransitionDuration,
     super.opaque,
     super.barrierColor,
+    this.reduceMotion = false,
   });
 
+  final bool reduceMotion;
+  bool _linearClose = false;
+
+  /// 预测性返回提交后继续按线性进度收尾，避免松手瞬间切到 `easeInCubic` 掉帧闪暗。
+  bool get linearClose => _linearClose;
+
   @override
-  void handleCommitBackGesture() {
-    if (isCurrent) {
-      navigator?.pop();
-    }
-    navigator?.didStopUserGesture();
+  bool get predictiveReduceMotion => reduceMotion;
+
+  @override
+  void predictiveCommit(PredictiveBackSample sample) {
+    _linearClose = true;
+    super.predictiveCommit(sample);
   }
 }

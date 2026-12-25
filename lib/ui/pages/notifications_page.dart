@@ -631,6 +631,8 @@ class _NotificationsPageState extends State<NotificationsPage> {
     final chrome = context.read<ChromeController>();
     final isLoggedIn = context.select<FrostedStore, bool>((s) => s.isLoggedIn);
     final unreadDm = context.select<ImCenter, int>((c) => c.totalUnreadCount);
+    final isTabActive =
+        TickerMode.valuesOf(context).enabled && Visibility.of(context);
     final top = pageTopInset(context);
     final bottom = pageBottomInset(context);
     final dmLabel = unreadDm > 0
@@ -672,7 +674,10 @@ class _NotificationsPageState extends State<NotificationsPage> {
             : const [],
       ),
       body: ChromeScrollListener(
-        onHiddenChanged: chrome.setHidden,
+        onHiddenChanged: (hidden) {
+          if (!isTabActive) return;
+          chrome.setHidden(hidden);
+        },
         enabled: context.select<FrostedSettings, bool>(
           (s) => s.chromeHidesOnScroll,
         ),

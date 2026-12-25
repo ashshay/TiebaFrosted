@@ -368,8 +368,12 @@ class ExploreViewState extends State<ExploreView> {
                           initialName: t.author.displayName,
                         )
                       : null,
-                  onImageTap: (imgs, idx) =>
-                      openImageViewer(context, images: imgs, initialIndex: idx),
+                  onImageTap: (imgs, idx) => openThreadPreviewImages(
+                    context,
+                    thread: t,
+                    images: imgs,
+                    initialIndex: idx,
+                  ),
                 );
               },
             ),

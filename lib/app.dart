@@ -130,6 +130,7 @@ class _TiebaFrostedAppState extends State<TiebaFrostedApp> {
   @override
   void dispose() {
     widget.settings.removeListener(_onSettingsChanged);
+    _canHandlePopNotifier.dispose();
     _hue
       ..removeListener(_onHueTick)
       ..dispose();
@@ -147,32 +148,36 @@ class _TiebaFrostedAppState extends State<TiebaFrostedApp> {
     return _scrollGate.isScrolling;
   }
 
-  /// 最近一次由路由通知上报的「框架能否自行响应返回」，供国产 ROM 边缘避让同步。
+  /// 最近一次由路由通知上报的「框架能否自行响应返回」，供国产 ROM 边缘避让与
+  /// 应用内边缘兜底返回同步。
   bool _canHandlePop = false;
+  final ValueNotifier<bool> _canHandlePopNotifier = ValueNotifier<bool>(false);
+  bool _lastReduceMotion = false;
+
+  void _syncPredictiveBack() {
+    final enabled = widget.settings.predictiveBack && !_lastReduceMotion;
+    PredictiveBack.enabled = enabled;
+    PredictiveBackCompat.sync(enabled: enabled, canPop: _canHandlePop);
+  }
 
   void _onSettingsChanged() {
     _refreshImageMonet();
     _syncHueCycle();
     if (!widget.settings.backgroundMonet) _seedTriedPath = '';
     _ensureBackgroundSeed();
-    PredictiveBackCompat.sync(
-      enabled: widget.settings.predictiveBack,
-      canPop: _canHandlePop,
-    );
+    _syncPredictiveBack();
   }
 
   bool _onNavigationNotification(NavigationNotification notification) {
     _canHandlePop = notification.canHandlePop;
+    _canHandlePopNotifier.value = notification.canHandlePop;
     final state = WidgetsBinding.instance.lifecycleState;
     if (state != null && state != AppLifecycleState.detached) {
       unawaited(
         SystemNavigator.setFrameworkHandlesBack(notification.canHandlePop),
       );
     }
-    PredictiveBackCompat.sync(
-      enabled: widget.settings.predictiveBack,
-      canPop: notification.canHandlePop,
-    );
+    _syncPredictiveBack();
     return true;
   }
 
@@ -352,6 +357,7 @@ class _TiebaFrostedAppState extends State<TiebaFrostedApp> {
               TabletLayout tabletLayout,
               double cornerScale,
               bool reduceMotion,
+              bool predictiveBack,
               String backgroundImagePath,
               bool backgroundMonet,
               int backgroundSeed,
@@ -373,6 +379,7 @@ class _TiebaFrostedAppState extends State<TiebaFrostedApp> {
               cornerScale: s.cornerScale,
               // 动效开关要传进 MediaQuery，整棵树按它决定动画时长。
               reduceMotion: s.reduceMotion,
+              predictiveBack: s.predictiveBack,
               backgroundImagePath: s.backgroundImagePath,
               backgroundMonet: s.backgroundMonet,
               backgroundSeed: s.backgroundSeed,
@@ -435,6 +442,10 @@ class _TiebaFrostedAppState extends State<TiebaFrostedApp> {
                         (MediaQuery.maybeDisableAnimationsOf(context) ??
                             false) ||
                         slice.reduceMotion;
+                    if (_lastReduceMotion != reduceMotion) {
+                      _lastReduceMotion = reduceMotion;
+                      _syncPredictiveBack();
+                    }
                     // 包在 PrismApp 的 builder 里：Navigator、弹窗、底栏和所有
                     // 页面都在它下面，MediaQuery.disableAnimations 一改就一起生效。
                     //
@@ -454,19 +465,29 @@ class _TiebaFrostedAppState extends State<TiebaFrostedApp> {
                             child: ValueListenableBuilder<bool>(
                               valueListenable:
                                   PredictiveBackCompat.armedListenable,
-                              builder: (context, armed, _) => Stack(
-                                fit: StackFit.expand,
-                                alignment: Alignment.topLeft,
-                                children: [
-                                  const FrostedAppBackground(),
-                                  // 原生让出边缘时由这里接管；原生可用时它完全不碰指针。
-                                  PredictiveBackEdgeDetector(
-                                    armed: armed && frostedIsAndroid,
-                                    child:
-                                        child ?? const SizedBox.shrink(),
+                              builder: (context, armed, _) =>
+                                  ValueListenableBuilder<bool>(
+                                    valueListenable: _canHandlePopNotifier,
+                                    builder: (context, canPop, _) => Stack(
+                                      fit: StackFit.expand,
+                                      alignment: Alignment.topLeft,
+                                      children: [
+                                        const FrostedAppBackground(),
+                                        // 原生让出边缘时由这里接管；原生可用、无可返回目标、关闭预测性返回或开启减少动效时完全不碰指针。
+                                        PredictiveBackEdgeDetector(
+                                          armed:
+                                              armed &&
+                                              frostedIsAndroid &&
+                                              canPop &&
+                                              slice.predictiveBack &&
+                                              !reduceMotion,
+                                          canFallbackPop: canPop,
+                                          child:
+                                              child ?? const SizedBox.shrink(),
+                                        ),
+                                      ],
+                                    ),
                                   ),
-                                ],
-                              ),
                             ),
                           ),
                         ),

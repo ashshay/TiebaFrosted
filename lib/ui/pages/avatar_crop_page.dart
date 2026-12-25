@@ -42,6 +42,7 @@ class _AvatarCropPageState extends State<AvatarCropPage> {
   Offset _startOffset = Offset.zero;
   Offset _startFocal = Offset.zero;
   Size _viewport = Size.zero;
+  bool _ignoringEdgeGesture = false;
 
   @override
   void initState() {
@@ -135,12 +136,24 @@ class _AvatarCropPageState extends State<AvatarCropPage> {
   }
 
   void _handleScaleStart(ScaleStartDetails details) {
+    _ignoringEdgeGesture =
+        details.pointerCount == 1 &&
+        (PredictiveBack.coordinator.fallbackInProgress ||
+            PredictiveBack.coordinator.isPointInArmedEdgeStrip(
+              details.focalPoint,
+              MediaQuery.sizeOf(context),
+              Directionality.of(context),
+            ));
+    if (_ignoringEdgeGesture) return;
     _startZoom = _zoom;
     _startOffset = _offset;
     _startFocal = details.localFocalPoint;
   }
 
   void _handleScaleUpdate(ScaleUpdateDetails details) {
+    if (_ignoringEdgeGesture || PredictiveBack.coordinator.fallbackInProgress) {
+      return;
+    }
     final viewport = _viewport;
     if (viewport.isEmpty) return;
     final nextZoom = (_startZoom * details.scale).clamp(_minZoom, _maxZoom);

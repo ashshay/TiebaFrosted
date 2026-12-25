@@ -534,7 +534,12 @@ class _FeedPageState extends State<FeedPage> with WidgetsBindingObserver {
           scrollToTopOnSuccess &&
           _recScroll.hasClients &&
           _recScroll.offset > 0) {
-        _recScroll.jumpTo(0);
+        _restoringRecScroll = true;
+        try {
+          _recScroll.jumpTo(0);
+        } finally {
+          _restoringRecScroll = false;
+        }
       }
       unawaited(
         TabSnapshotCache.instance.saveFeedRec(
@@ -705,7 +710,8 @@ class _FeedPageState extends State<FeedPage> with WidgetsBindingObserver {
       (s) => s.swipeSwitchFeed,
     );
 
-    final isTabActive = TickerMode.valuesOf(context).enabled;
+    final isTabActive =
+        TickerMode.valuesOf(context).enabled && Visibility.of(context);
     return PrismScaffold(
       bar: FrostedAppBar(
         bindChrome: true,
@@ -875,8 +881,12 @@ class _FeedPageState extends State<FeedPage> with WidgetsBindingObserver {
                 initialTitle: t.displayTitle,
                 focusReplies: true,
               ),
-              onImageTap: (imgs, i) =>
-                  openImageViewer(context, images: imgs, initialIndex: i),
+              onImageTap: (imgs, i) => openThreadPreviewImages(
+                context,
+                thread: t,
+                images: imgs,
+                initialIndex: i,
+              ),
             ),
           ],
         );
@@ -986,8 +996,12 @@ class _FeedPageState extends State<FeedPage> with WidgetsBindingObserver {
                 initialTitle: t.displayTitle,
                 focusReplies: true,
               ),
-              onImageTap: (imgs, i) =>
-                  openImageViewer(context, images: imgs, initialIndex: i),
+              onImageTap: (imgs, i) => openThreadPreviewImages(
+                context,
+                thread: t,
+                images: imgs,
+                initialIndex: i,
+              ),
             ),
           ],
         );

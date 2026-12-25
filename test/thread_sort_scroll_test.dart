@@ -41,6 +41,7 @@ class _FakeThreadRepo extends TiebaRepo {
     int lastPid = 0,
     bool mark = false,
     int jumpFloorNum = 0,
+    bool recordHistory = true,
   }) async {
     requestedSortTypes.add(sortType);
     final longBody = List.generate(

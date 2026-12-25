@@ -139,9 +139,12 @@ Finder _dockText(String label) => find.descendant(
   matching: find.text(label),
 );
 
+Widget _unwrapTab(Widget child) =>
+    child is TickerMode ? child.child : child;
+
 IndexedStack _shellStack(WidgetTester tester) => tester.widgetList<IndexedStack>(
   find.byType(IndexedStack),
-).firstWhere((s) => s.children.any((c) => c is HomePage));
+).firstWhere((s) => s.children.any((c) => _unwrapTab(c) is HomePage));
 
 void main() {
   group('FrostedSettings 入口开关', () {
@@ -247,7 +250,7 @@ void main() {
     final stack = _shellStack(tester);
     expect(stack.children.length, 3);
     expect(stack.index, 0);
-    expect(stack.children.first, isA<HomePage>());
+    expect(_unwrapTab(stack.children.first), isA<HomePage>());
 
     // 关掉开关，格子按原顺序回来。
     await settings.setHideFeedEntry(false);

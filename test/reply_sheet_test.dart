@@ -100,6 +100,7 @@ class _FakeReplyRepo extends TiebaRepo {
     int lastPid = 0,
     bool mark = false,
     int jumpFloorNum = 0,
+    bool recordHistory = true,
   }) async {
     const firstFloor = TiebaPost(
       id: 1001,

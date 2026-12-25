@@ -295,6 +295,14 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
   }
 
   void _onCanvasDragStart(DragStartDetails d) {
+    if (PredictiveBack.coordinator.fallbackInProgress ||
+        PredictiveBack.coordinator.isPointInArmedEdgeStrip(
+          d.globalPosition,
+          MediaQuery.sizeOf(context),
+          Directionality.of(context),
+        )) {
+      return;
+    }
     final ctrl = _controller;
     if (ctrl == null || ctrl.value.duration <= Duration.zero) return;
     _hideTimer?.cancel();
@@ -306,6 +314,11 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
   }
 
   void _onCanvasDragUpdate(DragUpdateDetails d, double viewportWidth) {
+    if (!_scrubbing) return;
+    if (PredictiveBack.coordinator.fallbackInProgress) {
+      _cancelCanvasDrag();
+      return;
+    }
     final ctrl = _controller;
     final base = _gestureSeekBase;
     if (ctrl == null || base == null || viewportWidth <= 0) return;
@@ -320,7 +333,18 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
     setState(() => _gestureSeekTarget = Duration(milliseconds: nextMs));
   }
 
+  void _cancelCanvasDrag() {
+    if (!_scrubbing) return;
+    setState(() {
+      _scrubbing = false;
+      _gestureSeekBase = null;
+      _gestureSeekTarget = null;
+    });
+    _armAutoHide();
+  }
+
   void _onCanvasDragEnd() {
+    if (!_scrubbing) return;
     final target = _gestureSeekTarget;
     setState(() {
       _scrubbing = false;
@@ -389,7 +413,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
                     onHorizontalDragUpdate: (d) =>
                         _onCanvasDragUpdate(d, box.maxWidth),
                     onHorizontalDragEnd: (_) => _onCanvasDragEnd(),
-                    onHorizontalDragCancel: _onCanvasDragEnd,
+                    onHorizontalDragCancel: _cancelCanvasDrag,
                     child: Center(
                       child: AspectRatio(
                         aspectRatio: ctrl!.value.aspectRatio > 0

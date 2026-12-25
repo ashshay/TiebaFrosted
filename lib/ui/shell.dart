@@ -511,9 +511,14 @@ class _FrostedShellState extends State<FrostedShell>
                   controller: _detailPane,
                   child: TwoPaneScaffold(
                     master: tabs_,
-                    detail: DetailPane(
-                      controller: _detailPane,
-                      placeholder: const _DetailPlaceholder(),
+                    detail: NotificationListener<NavigationNotification>(
+                      // 右栏自己的 Navigator 退回首屏时会向上发 canHandlePop=false，
+                      // 但外层 PopScope 仍负责清空右栏，必须拦住免得覆盖根级返回状态。
+                      onNotification: (_) => true,
+                      child: DetailPane(
+                        controller: _detailPane,
+                        placeholder: const _DetailPlaceholder(),
+                      ),
                     ),
                   ),
                 )
@@ -620,9 +625,18 @@ class _TabCrossFadeHostState extends State<_TabCrossFadeHost>
 
   @override
   Widget build(BuildContext context) {
+    // IndexedStack 自身只包 _VisibilityScope 和 ExcludeFocus，不会禁用 TickerMode；
+    // 显式包裹后非当前分栏的 TickerMode.enabled 才为 false，后台页面不会误改共享栏位显隐。
     final stack = IndexedStack(
       index: widget.index,
-      children: widget.children,
+      children: [
+        for (var i = 0; i < widget.children.length; i++)
+          TickerMode(
+            key: ValueKey('tab-slot-${widget.children[i].key}'),
+            enabled: i == widget.index,
+            child: widget.children[i],
+          ),
+      ],
     );
     if (!widget.isM3 || context.disableAnimations) return stack;
     return FadeTransition(

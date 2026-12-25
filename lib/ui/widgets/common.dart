@@ -668,6 +668,7 @@ class _ChromeScrollListenerState extends State<ChromeScrollListener> {
 
   double _lastPixels = 0;
   double _scrollAccum = 0;
+  bool _unscrollResetQueued = false;
 
   @override
   void didUpdateWidget(ChromeScrollListener oldWidget) {
@@ -730,11 +731,32 @@ class _ChromeScrollListenerState extends State<ChromeScrollListener> {
     return false;
   }
 
+  bool _onMetricsNotification(ScrollMetricsNotification notification) {
+    if (!widget.enabled || notification.metrics.axis != Axis.vertical) {
+      return false;
+    }
+    // 列表不足一屏（无法滚动）时确保顶/底栏可见，避免被先前状态卡死在隐藏态。
+    if (notification.metrics.maxScrollExtent <= 0 &&
+        notification.metrics.pixels <= 8 &&
+        !_unscrollResetQueued) {
+      _unscrollResetQueued = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _unscrollResetQueued = false;
+        if (!mounted || !widget.enabled) return;
+        widget.onHiddenChanged(false);
+      });
+    }
+    return false;
+  }
+
   @override
   Widget build(BuildContext context) {
-    return NotificationListener<ScrollNotification>(
-      onNotification: _onNotification,
-      child: widget.child,
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: _onMetricsNotification,
+      child: NotificationListener<ScrollNotification>(
+        onNotification: _onNotification,
+        child: widget.child,
+      ),
     );
   }
 }

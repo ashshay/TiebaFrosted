@@ -1,5 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
+import 'package:prism_ui/predictive_back.dart';
 
 /// 左右滑动切页：手指横拖时给轻量跟手位移与边缘阻尼，松手达阈值后触发
 /// [onIndexChanged]，切页时附带方向性平移淡入，纵向滚动则完全留给内层列表。
@@ -53,6 +54,7 @@ class _SwipePagerState extends State<SwipePager>
   double _dx = 0;
   double _snapFrom = 0;
   int _switchDirection = 0; // +1 向右翻进下一页，-1 向左回上一页
+  bool _ignoringEdgeSwipe = false;
 
   bool get _canSwipe => widget.enabled && widget.count > 1;
   bool get _disableAnimations =>
@@ -112,11 +114,22 @@ class _SwipePagerState extends State<SwipePager>
   }
 
   void _onStart(DragStartDetails details) {
+    _ignoringEdgeSwipe =
+        PredictiveBack.coordinator.fallbackInProgress ||
+        PredictiveBack.coordinator.isPointInArmedEdgeStrip(
+          details.globalPosition,
+          MediaQuery.sizeOf(context),
+          Directionality.of(context),
+        );
     _dx = 0;
     _snapBack.stop();
   }
 
   void _onUpdate(DragUpdateDetails details) {
+    if (_ignoringEdgeSwipe || PredictiveBack.coordinator.fallbackInProgress) {
+      if (_dragVisualDx.value != 0) _animateDragBackToZero();
+      return;
+    }
     _dx += details.delta.dx;
     if (_disableAnimations) return;
     final atLeadingEdge = widget.index <= 0 && _dx > 0;
@@ -129,11 +142,17 @@ class _SwipePagerState extends State<SwipePager>
   }
 
   void _onCancel() {
+    _ignoringEdgeSwipe = false;
     _dx = 0;
     _animateDragBackToZero();
   }
 
   void _onEnd(DragEndDetails details) {
+    if (_ignoringEdgeSwipe) {
+      _ignoringEdgeSwipe = false;
+      _animateDragBackToZero();
+      return;
+    }
     final width = context.size?.width ?? 0;
     if (width <= 0) {
       _animateDragBackToZero();

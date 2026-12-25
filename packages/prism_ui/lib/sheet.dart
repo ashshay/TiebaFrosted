@@ -371,7 +371,9 @@ class _M3ModalBottomSheetRoute<T> extends PopupRoute<T>
         child: AnimatedBuilder(
           animation: curved,
           builder: (context, child) {
-            final t = disable ? 1.0 : curved.value;
+            final t = disable
+                ? 1.0
+                : (predictiveInProgress ? animation.value : curved.value);
             return FractionalTranslation(
               translation: Offset(0, 1 - t),
               child: child,

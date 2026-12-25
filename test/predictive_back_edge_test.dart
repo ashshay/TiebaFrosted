@@ -1,13 +1,23 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart' as material;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prism_ui/prism_ui.dart' hide PredictiveBackHost;
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:tieba_frosted/core/html_text.dart';
+import 'package:tieba_frosted/data/media_saver.dart';
+import 'package:tieba_frosted/data/settings.dart';
 import 'package:tieba_frosted/ui/localizations.dart';
+import 'package:tieba_frosted/ui/nav.dart';
+import 'package:tieba_frosted/ui/pages/image_viewer_page.dart';
 import 'package:tieba_frosted/ui/predictive_back.dart';
+import 'package:tieba_frosted/ui/theme.dart';
 
 Future<GlobalKey<NavigatorState>> _pumpApp(
   WidgetTester tester, {
   bool armed = true,
+  bool? canFallbackPop,
   Size size = const Size(412, 915),
 }) async {
   tester.view.physicalSize = size;
@@ -27,6 +37,7 @@ Future<GlobalKey<NavigatorState>> _pumpApp(
       home: const material.Scaffold(body: Center(child: material.Text('root'))),
       builder: (context, child) => PredictiveBackEdgeDetector(
         armed: armed,
+        canFallbackPop: canFallbackPop,
         child: child ?? const SizedBox.shrink(),
       ),
     ),
@@ -251,6 +262,217 @@ void main() {
         release: false,
       );
       expect(route.animation!.value, 1);
+    });
+
+    testWidgets('全屏看图页右缘左滑可跟手关闭且不抢跑翻图，中部左滑仍正常翻图', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final settings = FrostedSettings(await SharedPreferences.getInstance());
+      final navKey = GlobalKey<NavigatorState>();
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<FrostedSettings>.value(value: settings),
+            Provider<MediaSaver>.value(value: MediaSaver(Dio())),
+          ],
+          child: PrismApp(
+            navigatorKey: navKey,
+            theme: frostedTheme(
+              brightness: Brightness.light,
+              accentArgb: defaultAccent.toARGB32(),
+            ),
+            darkTheme: frostedTheme(
+              brightness: Brightness.dark,
+              accentArgb: defaultAccent.toARGB32(),
+            ),
+            localizationsDelegates: FrostedUiLocalizations.delegates,
+            supportedLocales: const [Locale('zh', 'CN')],
+            locale: const Locale('zh', 'CN'),
+            builder: (context, child) => ViewScope(
+              size: const Size(412, 915),
+              isMobile: true,
+              child: PredictiveBackEdgeDetector(
+                armed: true,
+                canFallbackPop: true,
+                child: child ?? const SizedBox.shrink(),
+              ),
+            ),
+            home: const Center(child: Text('feed-root')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      PredictiveBack.coordinator.resetForTest();
+
+      const imgs = [
+        RichImageNode(url: '', originUrl: '', width: 300, height: 200),
+        RichImageNode(url: '', originUrl: '', width: 300, height: 200),
+        RichImageNode(url: '', originUrl: '', width: 300, height: 200),
+      ];
+      pushLightboxPage<void>(
+        navKey.currentContext!,
+        const ImageViewerPage(images: imgs),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(ImageViewerPage), findsOneWidget);
+      expect(find.text('1 / 3'), findsOneWidget);
+
+      // 屏幕中部左滑：照常翻到第 2 张，不触发边缘返回。
+      await _dragFromEdge(
+        tester,
+        from: const Offset(240, 570),
+        to: const Offset(60, 570),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(ImageViewerPage), findsOneWidget);
+      expect(find.text('2 / 3'), findsOneWidget);
+
+      // 右缘 24dp 带内左滑一半不松手：应停在第 2 张（不被看图器抢跑翻到第 3 张），且跟手关闭中。
+      final gesture = await tester.startGesture(const Offset(408, 570));
+      await tester.pump();
+      for (var i = 1; i <= 8; i++) {
+        await gesture.moveTo(
+          Offset.lerp(const Offset(408, 570), const Offset(260, 570), i / 8)!,
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(PredictiveBack.coordinator.fallbackInProgress, isTrue);
+      expect(find.text('2 / 3'), findsOneWidget);
+
+      // 继续拖过提交阈值后松手：看图页关闭，回到底层页面。
+      await gesture.moveTo(const Offset(80, 570));
+      await tester.pump(const Duration(milliseconds: 16));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(find.byType(ImageViewerPage), findsNothing);
+      expect(find.text('feed-root'), findsOneWidget);
+    });
+
+    testWidgets('PopScope(canPop: false) 页面右缘左滑不再死区，达阈值后触发拦截回调', (
+      tester,
+    ) async {
+      final navKey = await _pumpApp(tester, canFallbackPop: true);
+      var intercepted = 0;
+      final route = _edgeOnlyRoute(
+        PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) intercepted++;
+          },
+          child: const material.Text('fullscreen-video'),
+        ),
+      );
+      navKey.currentState!.push(route);
+      await tester.pumpAndSettle();
+
+      // 小幅拖动松手不触发。
+      await _dragFromEdge(
+        tester,
+        from: const Offset(408, 570),
+        to: const Offset(378, 570),
+        steps: 4,
+      );
+      await tester.pumpAndSettle();
+      expect(intercepted, 0);
+      expect(route.animation!.value, 1, reason: '受拦截页面不应出现虚假缩放预览');
+
+      // 拖过非预览返回阈值后松手：触发 PopScope 回调（如退出全屏 / 收起平板右栏）。
+      await _dragFromEdge(
+        tester,
+        from: const Offset(408, 570),
+        to: const Offset(280, 570),
+      );
+      await tester.pumpAndSettle();
+      expect(intercepted, 1);
+      expect(find.text('fullscreen-video'), findsOneWidget);
+    });
+
+    testWidgets('页面入场动画尚未结束时立刻右缘左滑仍能正常返回', (tester) async {
+      final navKey = await _pumpApp(tester, canFallbackPop: true);
+      final route = _edgeOnlyRoute(const material.Text('animating-page'));
+      navKey.currentState!.push(route);
+      // 只推进 60ms，此时进场弹簧仍在播放（controller.isAnimating == true）。
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(route.animation!.value, lessThan(1));
+
+      await _dragFromEdge(
+        tester,
+        from: const Offset(408, 570),
+        to: const Offset(260, 570),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('animating-page'), findsNothing);
+    });
+
+    testWidgets('宽屏平板右缘正常单手幅度左滑即可返回（跨度上限 240dp）', (tester) async {
+      final navKey = await _pumpApp(
+        tester,
+        size: const Size(1097, 617),
+        canFallbackPop: true,
+      );
+      final route = _edgeOnlyRoute(const material.Text('tablet-page'));
+      navKey.currentState!.push(route);
+      await tester.pumpAndSettle();
+
+      // 在 1097dp 宽屏上从右缘左滑 150dp（旧实现 0.5*width=548dp 需要滑 292dp 才提交）。
+      await _dragFromEdge(
+        tester,
+        from: const Offset(1092, 382),
+        to: const Offset(942, 382),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('tablet-page'), findsNothing);
+    });
+
+    testWidgets('右拇指轻度斜向弧线左滑可返回，靠右边缘竖滑列表不被劫持', (tester) async {
+      final navKey = await _pumpApp(tester, canFallbackPop: true);
+      final route = _edgeOnlyRoute(const material.Text('arc-page'));
+      navKey.currentState!.push(route);
+      await tester.pumpAndSettle();
+
+      // 靠右缘纯竖向滚动：不应触发边缘返回。
+      await _dragFromEdge(
+        tester,
+        from: const Offset(408, 570),
+        to: const Offset(400, 420),
+        release: false,
+      );
+      expect(route.animation!.value, 1);
+      await tester.pumpAndSettle();
+
+      // 自然右拇指微斜弧线（左 180 + 上 70）：应顺利跟手并提交返回。
+      await _dragFromEdge(
+        tester,
+        from: const Offset(408, 570),
+        to: const Offset(228, 500),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('arc-page'), findsNothing);
+    });
+
+    testWidgets('左缘边缘兜底激活后与页内 DragBackRouteMixin 互斥，不双重驱动', (
+      tester,
+    ) async {
+      final navKey = await _pumpApp(tester, canFallbackPop: true);
+      final route = CardPageRoute<void>(
+        builder: (_) => const material.Text('both-enabled'),
+        dragBackEnabled: true,
+      );
+      navKey.currentState!.push(route);
+      await tester.pumpAndSettle();
+
+      await _dragFromEdge(
+        tester,
+        from: const Offset(4, 570),
+        to: const Offset(120, 570),
+        release: false,
+      );
+      expect(PredictiveBack.coordinator.fallbackInProgress, isTrue);
+      expect(route.isDragBackActive, isFalse);
+      expect(route.animation!.value, lessThan(1));
     });
   });
 

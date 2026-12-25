@@ -191,6 +191,8 @@ class _HomePageState extends State<HomePage> {
     final store = context.read<FrostedStore>();
     final settings = context.read<FrostedSettings>();
     final isM3 = context.isM3;
+    final isTabActive =
+        TickerMode.valuesOf(context).enabled && Visibility.of(context);
 
     return PrismScaffold(
       bar: FrostedAppBar(
@@ -267,7 +269,10 @@ class _HomePageState extends State<HomePage> {
         ],
       ),
       body: ChromeScrollListener(
-        onHiddenChanged: chrome.setHidden,
+        onHiddenChanged: (hidden) {
+          if (!isTabActive) return;
+          chrome.setHidden(hidden);
+        },
         enabled: chromeHides,
         child: FrostedRefresh(
           topInset: pageTopInset(context),

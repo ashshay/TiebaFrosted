@@ -371,6 +371,7 @@ class TiebaRepo {
     int lastPid = 0,
     bool mark = false,
     int jumpFloorNum = 0,
+    bool recordHistory = true,
   }) async {
     final res = await api.pbPage(
       threadId: threadId,
@@ -384,7 +385,7 @@ class TiebaRepo {
       mark: mark,
       jumpFloorNum: jumpFloorNum,
     );
-    if (page == 1 && res.thread.effectiveId > 0) {
+    if (recordHistory && page == 1 && res.thread.effectiveId > 0) {
       store.recordThreadHistory(
         threadId: res.thread.effectiveId,
         title: res.thread.displayTitle,

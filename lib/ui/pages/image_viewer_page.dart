@@ -40,6 +40,7 @@ class ImageViewerPage extends StatefulWidget {
     required this.images,
     this.initialIndex = 0,
     this.hasMore = false,
+    this.eagerLoadMore = false,
     this.onLoadMore,
   });
 
@@ -48,6 +49,12 @@ class ImageViewerPage extends StatefulWidget {
 
   /// 后面还有没加载进来的图片（帖子 / 楼中楼还有下一页）。
   final bool hasMore;
+
+  /// 打开看图页时立刻在后台拉取第一批后续图片（即使当前不在列表末尾）。
+  ///
+  /// 动态页未点进帖子直接看图时，卡片通常只有前几张缩略图；开启此项后可零等待
+  /// 打开点击的那张，同时后台立即补全整条帖子的其余图片，角标与总张数自动更新。
+  final bool eagerLoadMore;
 
   /// 滑到末尾时调用，返回新增图片与「还有没有」。
   final ImageBatchLoader? onLoadMore;
@@ -77,6 +84,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
   late bool _hasMore = widget.hasMore && widget.onLoadMore != null;
   bool _loadingMore = false;
   bool _loadMoreFailed = false;
+  bool _loadMoreNoImagesYet = false;
 
   final Set<int> _originIndexes = {};
   final ValueNotifier<double> _backdropAlpha = ValueNotifier<double>(1.0);
@@ -125,8 +133,8 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
         });
       }
       _prefetchNeighbors(_index);
-      // 打开就停在末尾附近：先把下一批楼层拉进来，别让用户滑到空页。
-      if (_hasMore && _index >= _images.length - 2) {
+      // 打开就停在末尾附近，或动态页预看需要立刻补齐整帖其余图片时，后台直接开拉。
+      if (_hasMore && (widget.eagerLoadMore || _index >= _images.length - 2)) {
         unawaited(_requestMore());
       }
     });
@@ -200,19 +208,35 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
     setState(() {
       _loadingMore = true;
       _loadMoreFailed = false;
+      _loadMoreNoImagesYet = false;
     });
     try {
       final batch = await loader();
       if (!mounted) return;
+      final loadOrigin = context.read<FrostedSettings>().loadOriginImage;
+      final startIndex = _images.length;
       setState(() {
         _images.addAll(batch.images);
+        if (loadOrigin) {
+          for (var i = startIndex; i < _images.length; i++) {
+            if (_images[i].originUrl.isNotEmpty) {
+              _originIndexes.add(i);
+            }
+          }
+        }
         _hasMore = batch.hasMore;
         _loadingMore = false;
+        _loadMoreNoImagesYet = batch.images.isEmpty && _hasMore;
       });
-      if (_onLoaderPage) {
-        // 加载页被新图顶掉后 index 越界（没有新图且后面也没有了）时退到最后一张。
-        final last = _images.length - 1;
-        if (last >= 0) _animateToPage(last);
+      if (_index >= _images.length) {
+        if (!_hasMore) {
+          // 后面没有更多图片了，且当前停在已消失的加载页上：退回最后一张，避免角标越界。
+          final last = _images.length - 1;
+          if (last >= 0) {
+            setState(() => _index = last);
+            _animateToPage(last);
+          }
+        }
       } else {
         _prefetchNeighbors(_index);
       }
@@ -232,6 +256,16 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
       return;
     }
     if (!_page.hasClients) return;
+    // 边缘返回兜底激活时，把边缘 24dp 条带内的起手留给外层边缘返回识别器，
+    // 避免看图页提前在 12px 抢跑翻图、与右缘/左缘返回打架。
+    if (PredictiveBack.coordinator.fallbackInProgress ||
+        PredictiveBack.coordinator.isPointInArmedEdgeStrip(
+          event.position,
+          MediaQuery.sizeOf(context),
+          Directionality.of(context),
+        )) {
+      return;
+    }
     _swipePointer = event.pointer;
     _swipeFromIndex = _index;
     _swipeStart = event.position;
@@ -244,7 +278,8 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
 
   void _onPointerMove(PointerMoveEvent event) {
     if (event.pointer != _swipePointer) return;
-    if (_activePointers.length > 1) {
+    if (_activePointers.length > 1 ||
+        PredictiveBack.coordinator.fallbackInProgress) {
       _cancelSwipe();
       return;
     }
@@ -499,6 +534,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                   if (i >= _images.length) {
                     return _LoadMorePage(
                       failed: _loadMoreFailed,
+                      noImagesYet: _loadMoreNoImagesYet,
                       onRetry: _requestMore,
                     );
                   }
@@ -833,6 +869,14 @@ class _ZoomableImageSlideState extends State<_ZoomableImageSlide>
       _cancelDismissDrag();
       return;
     }
+    if (PredictiveBack.coordinator.fallbackInProgress ||
+        PredictiveBack.coordinator.isPointInArmedEdgeStrip(
+          event.position,
+          MediaQuery.sizeOf(context),
+          Directionality.of(context),
+        )) {
+      return;
+    }
     if (_isZoomed) {
       // 放大后先待定方向：横滑贴边（或长图铺满屏宽）时把控制权让给外层翻页，
       // 其余情况全量按单指平移处理，不吞掉起步偏移。
@@ -854,6 +898,10 @@ class _ZoomableImageSlideState extends State<_ZoomableImageSlide>
   }
 
   void _onPointerMove(PointerMoveEvent event) {
+    if (PredictiveBack.coordinator.fallbackInProgress) {
+      _cancelDismissDrag();
+      return;
+    }
     if (event.pointer == _panPointer) {
       if (_pointers.length > 1) {
         _panPointer = null;
@@ -1221,9 +1269,14 @@ class _ZoomableImageSlideState extends State<_ZoomableImageSlide>
 
 /// 末尾的加载页：滑到这儿就开始拉下一批楼层，拉到后原地换成新图。
 class _LoadMorePage extends StatelessWidget {
-  const _LoadMorePage({required this.failed, required this.onRetry});
+  const _LoadMorePage({
+    required this.failed,
+    required this.noImagesYet,
+    required this.onRetry,
+  });
 
   final bool failed;
+  final bool noImagesYet;
   final Future<void> Function() onRetry;
 
   @override
@@ -1232,7 +1285,7 @@ class _LoadMorePage extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (failed)
+          if (failed || noImagesYet)
             PressScale(
               scale: 0.94,
               child: FrostedTapSurface(
@@ -1245,7 +1298,7 @@ class _LoadMorePage extends StatelessWidget {
                     vertical: 9,
                   ),
                   child: Text(
-                    '加载失败，点此重试',
+                    failed ? '加载失败，点此重试' : '后续楼层暂无图片，点此继续查找',
                     style: AppTextStyle.footnote
                         .of(context)
                         .copyWith(color: const Color(0xFFFFFFFF)),

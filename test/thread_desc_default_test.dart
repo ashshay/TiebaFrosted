@@ -52,6 +52,7 @@ class _PagedThreadRepo extends TiebaRepo {
     int lastPid = 0,
     bool mark = false,
     int jumpFloorNum = 0,
+    bool recordHistory = true,
   }) async {
     requests.add((page: page, sort: sortType));
     if (failPages.contains(page)) throw StateError('第 $page 页加载失败');

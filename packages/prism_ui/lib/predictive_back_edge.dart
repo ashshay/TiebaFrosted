@@ -23,6 +23,7 @@ class PredictiveBackEdgeDetector extends StatefulWidget {
     super.key,
     required this.child,
     this.armed = true,
+    this.canFallbackPop,
     this.edgeWidth = 24,
     this.armExtent = 200,
     this.commitAt = 0.5,
@@ -34,6 +35,13 @@ class PredictiveBackEdgeDetector extends StatefulWidget {
   /// while it excuses the edge from the system, this must be armed, or the
   /// edge is a dead zone no one handles.
   final bool armed;
+
+  /// Whether the app currently handles back (for example from
+  /// `NavigationNotification.canHandlePop`). When no route can interactively
+  /// preview the swipe (such as `PopScope(canPop: false)`, `reduceMotion`,
+  /// animating transitions, or non-[PredictiveBackMotion] routes), an edge
+  /// swipe still triggers a normal back pop while this is true.
+  final bool? canFallbackPop;
 
   /// How deep, in logical pixels, a touch must start from the edge.
   final double edgeWidth;
@@ -60,6 +68,14 @@ class _PredictiveBackEdgeDetectorState
   /// slow let go.
   static const double _flickProgressPerSecond = 2.4;
 
+  /// Shorter thresholds for non-predictive fallback pops (no live preview).
+  static const double _unclaimedCommitAt = 0.25;
+  static const double _unclaimedFlickMinProgress = 0.12;
+  static const double _unclaimedFlickProgressPerSecond = 1.8;
+
+  /// Cap horizontal drag span so wide tablets do not require huge swipes.
+  static const double _maxDragSpan = 240.0;
+
   int? _pointer;
   Offset _origin = Offset.zero;
   SwipeEdge _edge = SwipeEdge.left;
@@ -69,6 +85,50 @@ class _PredictiveBackEdgeDetectorState
   double _velocity = 0;
   double _width = 0;
   bool _started = false;
+  bool _unclaimed = false;
+
+  void _syncConfig() {
+    PredictiveBack.coordinator.setEdgeFallbackConfig(
+      armed: widget.armed,
+      edgeWidth: widget.edgeWidth,
+      armExtent: widget.armExtent,
+    );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _syncConfig();
+  }
+
+  @override
+  void didUpdateWidget(PredictiveBackEdgeDetector oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncConfig();
+    if (oldWidget.armed && !widget.armed && _started) {
+      final wasUnclaimed = _unclaimed;
+      _pointer = null;
+      _started = false;
+      _unclaimed = false;
+      if (wasUnclaimed) {
+        PredictiveBack.coordinator.endUnclaimedFallback(committed: false);
+      } else {
+        PredictiveBack.coordinator.endFallback(committed: false);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    PredictiveBack.coordinator.setEdgeFallbackConfig(armed: false);
+    if (_started) {
+      _pointer = null;
+      _started = false;
+      _unclaimed = false;
+      PredictiveBack.coordinator.abortFallback();
+    }
+    super.dispose();
+  }
 
   /// The strip a touch has to begin in, in this detector's own coordinates.
   bool _inStrip(Offset local, Size size, TextDirection direction) {
@@ -77,9 +137,14 @@ class _PredictiveBackEdgeDetectorState
     if (!fromLeft && !fromRight) {
       return false;
     }
-    final half = math.min(widget.armExtent, size.height) / 2;
-    final centre = size.height * 0.62;
-    if ((local.dy - centre).abs() > half) {
+    // Match MainActivity's clamped [top, top + rectHeight] exclusion strip so
+    // landscape / split-screen layouts leave zero uncovered dead pixels.
+    final rectHeight = math.min(widget.armExtent, size.height);
+    final top = (size.height * 0.62 - rectHeight / 2).clamp(
+      0.0,
+      math.max(0.0, size.height - rectHeight),
+    );
+    if (local.dy < top || local.dy > top + rectHeight) {
       return false;
     }
     // A right-to-left layout reads the other way; the back comes from the
@@ -87,6 +152,10 @@ class _PredictiveBackEdgeDetectorState
     _edge = direction == TextDirection.rtl
         ? (fromRight ? SwipeEdge.left : SwipeEdge.right)
         : (fromLeft ? SwipeEdge.left : SwipeEdge.right);
+    if (_edge == SwipeEdge.right &&
+        PredictiveBack.coordinator.rightEdgeClaimed) {
+      return false;
+    }
     return true;
   }
 
@@ -107,6 +176,7 @@ class _PredictiveBackEdgeDetectorState
       ..reset()
       ..start();
     _started = false;
+    _unclaimed = false;
   }
 
   void _handleMove(PointerMoveEvent event) {
@@ -117,26 +187,41 @@ class _PredictiveBackEdgeDetectorState
     // Only the way back counts: away from the edge it started at.
     final toward = _edge == SwipeEdge.left ? delta.dx : -delta.dx;
     if (!_started) {
-      if (toward < kTouchSlop) {
+      final dy = delta.dy.abs();
+      if (dy > kTouchSlop && dy > toward * 1.25) {
+        // Committed to vertical scrolling near the edge; let the list have it.
+        _pointer = null;
         return;
       }
-      if (!PredictiveBack.coordinator.startFallback(
+      if (toward < kTouchSlop || dy > toward * 1.25) {
+        return;
+      }
+      if (PredictiveBack.coordinator.startFallback(
         progress: 0,
         edge: _edge,
         touchOffset: event.position,
       )) {
+        _started = true;
+        _unclaimed = false;
+      } else if (PredictiveBack.coordinator.startUnclaimedFallback(
+        allow: widget.canFallbackPop ?? false,
+      )) {
+        _started = true;
+        _unclaimed = true;
+      } else {
         _pointer = null;
         return;
       }
-      _started = true;
     }
-    final span = math.max(_width * 0.5, 1.0);
+    final span = math.max(math.min(_width * 0.5, _maxDragSpan), 1.0);
     final next = ((toward - kTouchSlop) / span).clamp(0.0, 1.0);
     _track(next);
-    PredictiveBack.coordinator.updateFallback(
-      progress: _progress,
-      touchOffset: event.position,
-    );
+    if (!_unclaimed) {
+      PredictiveBack.coordinator.updateFallback(
+        progress: _progress,
+        touchOffset: event.position,
+      );
+    }
   }
 
   void _track(double value) {
@@ -149,7 +234,7 @@ class _PredictiveBackEdgeDetectorState
     _progress = value;
   }
 
-  void _handleUp(PointerEvent event) {
+  void _handleUp(PointerUpEvent event) {
     if (event.pointer != _pointer) {
       return;
     }
@@ -157,7 +242,17 @@ class _PredictiveBackEdgeDetectorState
     if (!_started) {
       return;
     }
+    final wasUnclaimed = _unclaimed;
     _started = false;
+    _unclaimed = false;
+    if (wasUnclaimed) {
+      final thrown =
+          _progress >= _unclaimedFlickMinProgress &&
+          _velocity >= _unclaimedFlickProgressPerSecond;
+      final commits = _progress >= _unclaimedCommitAt || thrown;
+      PredictiveBack.coordinator.endUnclaimedFallback(committed: commits);
+      return;
+    }
     // Letting go counts as a commit when the drag has gone far enough, or
     // when it was thrown: a flick has to have gone a little way *and* be
     // travelling, so a short slow tug springs back rather than closing.
@@ -165,6 +260,24 @@ class _PredictiveBackEdgeDetectorState
         _progress >= _flickMinProgress && _velocity >= _flickProgressPerSecond;
     final commits = _progress >= widget.commitAt || thrown;
     PredictiveBack.coordinator.endFallback(committed: commits);
+  }
+
+  void _handleCancel(PointerCancelEvent event) {
+    if (event.pointer != _pointer) {
+      return;
+    }
+    _pointer = null;
+    if (!_started) {
+      return;
+    }
+    final wasUnclaimed = _unclaimed;
+    _started = false;
+    _unclaimed = false;
+    if (wasUnclaimed) {
+      PredictiveBack.coordinator.endUnclaimedFallback(committed: false);
+    } else {
+      PredictiveBack.coordinator.endFallback(committed: false);
+    }
   }
 
   @override
@@ -176,7 +289,7 @@ class _PredictiveBackEdgeDetectorState
           _handleDown(event, context.size ?? Size.zero, direction),
       onPointerMove: _handleMove,
       onPointerUp: _handleUp,
-      onPointerCancel: _handleUp,
+      onPointerCancel: _handleCancel,
       child: widget.child,
     );
   }

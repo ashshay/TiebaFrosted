@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/physics.dart';
-import 'package:flutter/services.dart' show PredictiveBackEvent, SwipeEdge;
+import 'package:flutter/services.dart'
+    show HapticFeedback, PredictiveBackEvent, SwipeEdge;
 import 'package:flutter/widgets.dart';
 
 /// A sample of one predictive back gesture, in this package's own units.
@@ -88,6 +89,10 @@ class PredictiveBackProbe {
 abstract final class PredictiveBack {
   /// Off means no surface previews a back gesture; a back still just returns.
   static bool enabled = true;
+
+  /// Whether to emit a subtle selection tick when crossing the back commit
+  /// threshold (or committing via a quick flick).
+  static bool hapticEnabled = true;
 
   /// Called the first time a system gesture carries real progress, so a host
   /// can stop excusing the edge from the system.
@@ -262,7 +267,7 @@ mixin PredictiveBackMotion<T> on ModalRoute<T> {
   @protected
   void settlePredictiveBack(double velocity) {
     final controller = this.controller;
-    if (controller == null || controller.value >= 1) {
+    if (!isActive || controller == null || controller.value >= 1) {
       return;
     }
     controller.animateWith(
@@ -338,28 +343,55 @@ class _PredictiveSession {
   int updates = 0;
   double maxProgress = 0;
   double velocity = 0;
+  static const double _commitHapticThreshold = 0.5;
+  static const double _commitHapticReset = 0.42;
+
   double progress = 0;
   Offset? touchOffset;
   SwipeEdge edge = SwipeEdge.left;
+  bool _hasTimedSample = false;
+  bool _hapticFired = false;
+  bool _hapticArmed = true;
   double _lastProgress = 0;
   double _lastAt = 0;
 
-  void sample(PredictiveBackEvent event) {
-    final at = clock.elapsedMicroseconds / Duration.microsecondsPerSecond;
-    final delta = at - _lastAt;
-    if (delta > 0.001 && updates > 0) {
-      final instant = (progress - _lastProgress) / delta;
-      // Smoothed over two frames: a ROM that repeats a value would otherwise
-      // read as a hard stop and overshoot on release.
-      velocity = velocity * 0.35 + instant * 0.65;
-    } else {
-      _lastAt = at;
-      _lastProgress = progress;
+  /// Whether this session already emitted its subtle threshold tick.
+  bool get thresholdHapticFired => _hapticFired;
+
+  /// Emits a single subtle selection tick when crossing the commit threshold
+  /// (with hysteresis so lingering around 50% never buzzes repeatedly).
+  void _maybeTickThreshold(double nextProgress) {
+    if (!PredictiveBack.hapticEnabled) return;
+    if (nextProgress >= _commitHapticThreshold && _hapticArmed) {
+      _hapticArmed = false;
+      _hapticFired = true;
+      unawaited(HapticFeedback.selectionClick());
+    } else if (nextProgress <= _commitHapticReset) {
+      _hapticArmed = true;
     }
-    _lastProgress = progress;
-    _lastAt = at;
+  }
+
+  void sample(PredictiveBackEvent event) {
+    final nextProgress = event.progress.clamp(0.0, 1.0);
+    final at = clock.elapsedMicroseconds / Duration.microsecondsPerSecond;
+    if (!_hasTimedSample) {
+      _hasTimedSample = true;
+      _lastProgress = nextProgress;
+      _lastAt = at;
+    } else {
+      final delta = at - _lastAt;
+      if (delta > 0.001) {
+        final instant = (nextProgress - _lastProgress) / delta;
+        // Smoothed over two frames: a ROM that repeats a value would otherwise
+        // read as a hard stop and overshoot on release.
+        velocity = velocity * 0.35 + instant * 0.65;
+        _lastProgress = nextProgress;
+        _lastAt = at;
+      }
+    }
     // The system's own reading: 0 at the edge, 1 when the gesture is complete.
-    progress = event.progress.clamp(0.0, 1.0);
+    progress = nextProgress;
+    _maybeTickThreshold(nextProgress);
     touchOffset = event.touchOffset;
     edge = event.swipeEdge;
     if (event.progress > maxProgress) {
@@ -385,6 +417,10 @@ class PredictiveBackCoordinator with WidgetsBindingObserver {
   _PredictiveSession? _session;
   bool _reportedNative = false;
   bool _fallback = false;
+  bool _unclaimedFallback = false;
+  bool _edgeFallbackArmed = false;
+  double _edgeFallbackWidth = 24;
+  double _edgeFallbackExtent = 200;
 
   void _register(PredictiveBackMotion<dynamic> route) {
     if (!_candidates.contains(route)) {
@@ -392,8 +428,102 @@ class PredictiveBackCoordinator with WidgetsBindingObserver {
     }
   }
 
+  int _rightEdgeClaims = 0;
+
+  /// Claims the trailing (right) edge for in-page horizontal gestures such as
+  /// "swipe left for next answer" so the fallback edge detector does not
+  /// hijack those swipes as a predictive back gesture.
+  void claimRightEdge() {
+    _rightEdgeClaims++;
+  }
+
+  /// Releases a claim made with [claimRightEdge].
+  void releaseRightEdge() {
+    if (_rightEdgeClaims > 0) {
+      _rightEdgeClaims--;
+    }
+  }
+
+  /// Whether an active surface currently owns the right edge for its own
+  /// horizontal swipe gesture.
+  bool get rightEdgeClaimed => _rightEdgeClaims > 0;
+
+  /// Records the active configuration of [PredictiveBackEdgeDetector] so
+  /// full-screen horizontal gesture handlers (image viewer, video scrub, etc.)
+  /// can yield touches that begin inside an excluded edge strip.
+  void setEdgeFallbackConfig({
+    required bool armed,
+    double edgeWidth = 24,
+    double armExtent = 200,
+  }) {
+    _edgeFallbackArmed = armed;
+    _edgeFallbackWidth = edgeWidth;
+    _edgeFallbackExtent = armExtent;
+  }
+
+  /// Whether an in-app edge fallback detector is currently armed.
+  bool get edgeFallbackArmed => _edgeFallbackArmed;
+
+  /// Returns whether [position] lies inside the currently armed edge-back
+  /// strip for a viewport of [viewportSize].
+  bool isPointInArmedEdgeStrip(
+    Offset position,
+    Size viewportSize,
+    TextDirection direction,
+  ) {
+    if (!_edgeFallbackArmed || viewportSize.isEmpty) {
+      return false;
+    }
+    final fromLeft = position.dx <= _edgeFallbackWidth;
+    final fromRight = position.dx >= viewportSize.width - _edgeFallbackWidth;
+    if (!fromLeft && !fromRight) {
+      return false;
+    }
+    final rectHeight = math.min(_edgeFallbackExtent, viewportSize.height);
+    final top = (viewportSize.height * 0.62 - rectHeight / 2).clamp(
+      0.0,
+      math.max(0.0, viewportSize.height - rectHeight),
+    );
+    if (position.dy < top || position.dy > top + rectHeight) {
+      return false;
+    }
+    final edge = direction == TextDirection.rtl
+        ? (fromRight ? SwipeEdge.left : SwipeEdge.right)
+        : (fromLeft ? SwipeEdge.left : SwipeEdge.right);
+    if (edge == SwipeEdge.right && rightEdgeClaimed) {
+      return false;
+    }
+    return true;
+  }
+
+  /// Whether an active surface can still handle a normal back pop even though
+  /// it cannot run a predictive preview (e.g. `PopScope(canPop: false)`,
+  /// `reduceMotion`, `willHandlePopInternally`, or an animating transition).
+  bool get hasFallbackPopTarget {
+    _purge();
+    for (final route in _candidates) {
+      if (!route.isActive || !route.isPredictiveOnTop) {
+        continue;
+      }
+      if (!route.isFirst ||
+          route.willHandlePopInternally ||
+          route.popDisposition == RoutePopDisposition.doNotPop) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   void _unregister(PredictiveBackMotion<dynamic> route) {
     _candidates.remove(route);
+    if (_session?.target == route) {
+      _session = null;
+      _fallback = false;
+    }
+    if (_pendingTarget == route) {
+      _pendingTarget = null;
+      _pendingClock = null;
+    }
   }
 
   void _purge() {
@@ -426,7 +556,10 @@ class PredictiveBackCoordinator with WidgetsBindingObserver {
   bool handleStartBackGesture(PredictiveBackEvent backEvent) {
     // A fallback gesture owns the surfaces; a system one arriving meanwhile
     // would drive the same controller twice.
-    if (_session != null || _pendingTarget != null || _fallback) {
+    if (_session != null ||
+        _pendingTarget != null ||
+        _fallback ||
+        _unclaimedFallback) {
       return false;
     }
     final target = resolveTarget();
@@ -515,6 +648,9 @@ class PredictiveBackCoordinator with WidgetsBindingObserver {
       unawaited(_popRoot());
       return;
     }
+    if (PredictiveBack.hapticEnabled && !session.thresholdHapticFired) {
+      unawaited(HapticFeedback.selectionClick());
+    }
     session.target.predictiveCommit(_sampleOf(session));
     _report(_probeOf(session, committed: true));
   }
@@ -583,6 +719,7 @@ class PredictiveBackCoordinator with WidgetsBindingObserver {
     _pendingTarget = null;
     _pendingClock = null;
     _fallback = false;
+    _unclaimedFallback = false;
   }
 
   @visibleForTesting
@@ -651,8 +788,73 @@ class PredictiveBackCoordinator with WidgetsBindingObserver {
     session.target.predictiveUpdate(_sampleOf(session));
   }
 
-  /// Whether a fallback gesture is in flight.
-  bool get fallbackInProgress => _session != null && _fallback;
+  /// Whether a fallback gesture is in flight (either interactive predictive
+  /// preview or non-predictive fallback pop).
+  bool get fallbackInProgress =>
+      (_session != null && _fallback) || _unclaimedFallback;
+
+  /// Begins tracking a fallback edge swipe when no route can interactively
+  /// preview it (for instance `PopScope(canPop: false)`, `reduceMotion`,
+  /// animating routes, or non-[PredictiveBackMotion] routes) so an excluded
+  /// edge never becomes a dead zone.
+  bool startUnclaimedFallback({bool allow = false}) {
+    if (_session != null || _fallback || _unclaimedFallback) {
+      return false;
+    }
+    if (!allow && !hasFallbackPopTarget) {
+      return false;
+    }
+    _unclaimedFallback = true;
+    return true;
+  }
+
+  /// Finishes an unclaimed fallback edge swipe. When [committed], dispatches a
+  /// normal back pop to the deepest nested navigator or root app handler.
+  void endUnclaimedFallback({required bool committed}) {
+    if (!_unclaimedFallback) {
+      return;
+    }
+    _unclaimedFallback = false;
+    if (!committed) {
+      return;
+    }
+    if (PredictiveBack.hapticEnabled) {
+      unawaited(HapticFeedback.selectionClick());
+    }
+    _purge();
+    PredictiveBackMotion<dynamic>? nested;
+    var bestDepth = 0;
+    for (final route in _candidates) {
+      if (!route.isActive || !route.isPredictiveOnTop) {
+        continue;
+      }
+      final depth = route.predictiveDepth;
+      if (depth > bestDepth &&
+          (!route.isFirst ||
+              route.willHandlePopInternally ||
+              route.popDisposition == RoutePopDisposition.doNotPop)) {
+        nested = route;
+        bestDepth = depth;
+      }
+    }
+    final navigator = nested?.navigator;
+    if (navigator != null) {
+      unawaited(navigator.maybePop());
+    } else {
+      unawaited(_popRoot());
+    }
+  }
+
+  /// Drops a fallback gesture without animating, e.g. when the detector
+  /// itself is being unmounted alongside the navigator.
+  void abortFallback() {
+    if (!_fallback && !_unclaimedFallback) {
+      return;
+    }
+    _session = null;
+    _fallback = false;
+    _unclaimedFallback = false;
+  }
 
   /// Finishes a fallback gesture.
   void endFallback({required bool committed}) {
@@ -663,6 +865,9 @@ class PredictiveBackCoordinator with WidgetsBindingObserver {
     _session = null;
     _fallback = false;
     if (committed) {
+      if (PredictiveBack.hapticEnabled && !session.thresholdHapticFired) {
+        unawaited(HapticFeedback.selectionClick());
+      }
       session.target.predictiveCommit(_sampleOf(session));
     } else {
       session.target.predictiveCancel(_sampleOf(session));

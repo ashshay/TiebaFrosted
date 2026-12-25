@@ -66,9 +66,10 @@ abstract final class PredictiveBackCompat {
       }
       _domestic = raw['domestic'] as bool? ?? true;
       final savedUsable = raw['nativeUsable'] as bool? ?? false;
-      // 只有上次确实可用、且这次仍能拿到进度才保留原生档；否则保守起步。
+      // 非国产 ROM 原生不会设置边缘排除区，应用内兜底也应保持关闭；国产 ROM
+      // 只有上次确实可用时才保留原生档，否则保守起步。
       _nativeUsable = savedUsable;
-      _armed = !savedUsable;
+      _armed = _domestic && !savedUsable;
       armedListenable.value = _armed;
       return _nativeUsable;
     } catch (_) {
@@ -108,7 +109,7 @@ abstract final class PredictiveBackCompat {
       _nativeRun = 0;
       if (_failRun >= fallbackConfidence || _nativeUsable) {
         _nativeUsable = false;
-        _armed = true;
+        _armed = _domestic;
         armedListenable.value = _armed;
       }
     }

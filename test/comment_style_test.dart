@@ -117,6 +117,7 @@ class _FakeMergedThreadRepo extends TiebaRepo {
     int lastPid = 0,
     bool mark = false,
     int jumpFloorNum = 0,
+    bool recordHistory = true,
   }) async {
     return const ThreadPageResult(
       thread: TiebaThread(

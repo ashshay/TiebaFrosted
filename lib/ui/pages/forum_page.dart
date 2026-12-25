@@ -44,6 +44,11 @@ class _ForumPageState extends State<ForumPage> {
   static const _goodKey = 'good';
   static const _tabKeyPrefix = 'tab-';
 
+  /// 首页/刷新时若 `frs/page` 的 `thread_list` 非置顶帖太少（例如只剩置顶帖），
+  /// 立即从同响应下发的 `thread_id_list` 自动补齐，最多连续补拉 3 批（每批 30 条）。
+  static const int _minInitialNonTopThreads = 6;
+  static const int _maxBackfillBatches = 3;
+
   final ScrollController _scroll = ScrollController();
   final Map<String, _SectionState> _sections = {};
 
@@ -156,10 +161,12 @@ class _ForumPageState extends State<ForumPage> {
     final tab = _tabOf(key);
     final isTab = key.startsWith(_tabKeyPrefix);
     if (isTab && (tab == null || _forum.id <= 0)) return;
+    final gen = refresh ? ++state.loadGen : state.loadGen;
 
     if (refresh) {
       setState(() {
         state.loading = state.threads.isEmpty;
+        state.loadingMore = false;
         state.error = null;
       });
     } else {
@@ -177,11 +184,12 @@ class _ForumPageState extends State<ForumPage> {
           page: nextPage,
           lastThreadId: refresh ? 0 : state.lastThreadId,
         );
-        if (!mounted) return;
+        if (!mounted || state.loadGen != gen) return;
         setState(() {
           _mergeThreads(state, res.threads, refresh: refresh);
           state.page = nextPage;
           if (res.lastThreadId > 0) state.lastThreadId = res.lastThreadId;
+          state.serverHasMore = res.hasMore;
           state.hasMore = res.hasMore;
           state.loading = false;
           state.loadingMore = false;
@@ -194,7 +202,6 @@ class _ForumPageState extends State<ForumPage> {
       // 置顶帖与部分楼层不在 thread_list 里，只给 id，按 30 个一批补齐。
       if (!refresh && state.pending.isNotEmpty) {
         final batch = state.pending.take(30).toList();
-        state.pending.removeRange(0, math.min(30, state.pending.length));
         final more = await repo.getForumThreadsByIds(
           forumId: _forum.id,
           forumName: _forumName,
@@ -202,9 +209,11 @@ class _ForumPageState extends State<ForumPage> {
           page: state.page,
           sortType: sortType,
         );
-        if (!mounted) return;
+        if (!mounted || state.loadGen != gen) return;
         setState(() {
+          state.pending.removeRange(0, math.min(batch.length, state.pending.length));
           _mergeThreads(state, more, refresh: false);
+          state.hasMore = state.serverHasMore || state.pending.isNotEmpty;
           state.loadingMore = false;
           state.loaded = true;
         });
@@ -219,13 +228,15 @@ class _ForumPageState extends State<ForumPage> {
         sortType: sortType,
         goodClassifyId: key == _goodKey ? (state.classifyId ?? 0) : null,
       );
-      if (!mounted) return;
+      if (!mounted || state.loadGen != gen) return;
       final loadedIds = res.threads.map((e) => e.effectiveId).toSet();
       final remaining = res.threadIds
           .where((id) => !loadedIds.contains(id))
           .toList();
       final generalTabs = res.generalTabs;
       final hasTabInfo = res.navTabs.isNotEmpty || res.tabs.isNotEmpty;
+      final forumId = res.forum.id > 0 ? res.forum.id : _forum.id;
+      final forumName = res.forum.name.isNotEmpty ? res.forum.name : _forumName;
       setState(() {
         if (res.forum.name.isNotEmpty) _forum = res.forum;
         if (res.tbs.isNotEmpty) _tbs = res.tbs;
@@ -233,14 +244,51 @@ class _ForumPageState extends State<ForumPage> {
         _mergeThreads(state, res.threads, refresh: refresh);
         state.pending = remaining;
         state.page = nextPage;
-        state.hasMore = res.page.hasMore || remaining.isNotEmpty;
+        state.serverHasMore = res.page.hasMore;
+        state.hasMore = state.serverHasMore || remaining.isNotEmpty;
         state.loading = false;
         state.loadingMore = false;
         state.loaded = true;
       });
-      if (refresh) _dropStaleSection();
+      // `frs/page` 偶发只在 thread_list 里返回置顶帖（或过滤后非置顶帖不足一屏），
+      // 其余帖子全部躺在 thread_id_list 中；此时列表不可滚动，必须立即补拉一批，
+      // 否则用户会一直卡在只有置顶帖的空界面（issue #36）。
+      if (refresh && forumId > 0 && state.pending.isNotEmpty) {
+        var batches = 0;
+        while (mounted &&
+            state.loadGen == gen &&
+            state.pending.isNotEmpty &&
+            batches < _maxBackfillBatches &&
+            state.threads.where((t) => !t.isTop).length <
+                _minInitialNonTopThreads) {
+          batches++;
+          final batch = state.pending.take(30).toList();
+          try {
+            final more = await repo.getForumThreadsByIds(
+              forumId: forumId,
+              forumName: forumName,
+              threadIds: batch,
+              page: nextPage,
+              sortType: sortType,
+            );
+            if (!mounted || state.loadGen != gen) return;
+            setState(() {
+              state.pending.removeRange(
+                0,
+                math.min(batch.length, state.pending.length),
+              );
+              _mergeThreads(state, more, refresh: false);
+              state.hasMore = state.serverHasMore || state.pending.isNotEmpty;
+            });
+          } on Object {
+            // 补拉失败时保留已拿到的内容与未消费的 pending，允许后续滚动或下拉重试。
+            break;
+          }
+        }
+      }
+      if (refresh && mounted && state.loadGen == gen) _dropStaleSection();
     } on Object catch (e) {
-      if (!mounted) return;
+      if (!mounted || state.loadGen != gen) return;
       setState(() {
         state.error = cleanError(e);
         state.loading = false;
@@ -1055,6 +1103,8 @@ class _SectionState {
   List<int> pending = [];
   int page = 0;
   int lastThreadId = 0;
+  int loadGen = 0;
+  bool serverHasMore = true;
   bool hasMore = true;
   bool loading = false;
   bool loadingMore = false;
@@ -1064,11 +1114,15 @@ class _SectionState {
 
   /// 重新拉第一页前清干净，避免新旧两份列表叠加。
   void reset() {
+    loadGen++;
     threads.clear();
     pending = [];
     page = 0;
     lastThreadId = 0;
+    serverHasMore = true;
     hasMore = true;
+    loading = false;
+    loadingMore = false;
     loaded = false;
     error = null;
   }

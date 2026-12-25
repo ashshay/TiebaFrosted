@@ -183,6 +183,9 @@ IndexedStack _shellStack(WidgetTester tester) => tester.widgetList<IndexedStack>
   find.byType(IndexedStack),
 ).firstWhere((s) => s.children.length == 4);
 
+Widget _unwrapTab(Widget child) =>
+    child is TickerMode ? child.child : child;
+
 void main() {
   group('DockTab 顺序工具', () {
     test('normalize 去重、补齐缺失并保留给定先后', () {
@@ -381,13 +384,13 @@ void main() {
     expect(_dockLabels(tester), ['我的', '消息', '动态', '首页']);
     final stack = _shellStack(tester);
     expect(stack.index, 0);
-    expect(stack.children.first, isA<MePage>());
+    expect(_unwrapTab(stack.children.first), isA<MePage>());
 
     // 「动态」现在在第 3 格；切过去后再重排，选中态必须跟着页面走
     await tester.tap(_dockText('动态'));
     await tester.pumpAndSettle();
     final feedStack = _shellStack(tester);
-    expect(feedStack.children[feedStack.index ?? 0], isA<FeedPage>());
+    expect(_unwrapTab(feedStack.children[feedStack.index ?? 0]), isA<FeedPage>());
 
     await settings.setDockTabs(const [
       DockTab.home,
@@ -400,7 +403,7 @@ void main() {
     expect(_dockLabels(tester), ['首页', '动态', '消息', '我的']);
     final after = _shellStack(tester);
     expect(
-      after.children[after.index ?? 0],
+      _unwrapTab(after.children[after.index ?? 0]),
       isA<FeedPage>(),
       reason: '重排只换位置，不能把当前页换成别的格子',
     );

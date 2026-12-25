@@ -8,6 +8,7 @@ import 'package:prism_ui/inherited.dart';
 import 'package:prism_ui/navigator_resizable.dart';
 import 'package:prism_ui/page_transition.dart';
 import 'package:prism_ui/pop_scope.dart';
+import 'package:prism_ui/predictive_back.dart';
 import 'package:prism_ui/shape.dart';
 import 'package:prism_ui/sheet_header.dart';
 import 'package:prism_ui/sheet.dart';
@@ -23,7 +24,8 @@ class PagedSheetRoute<T> extends PageRoute<T>
         DragBackRouteMixin<T>,
         ResizableNavigatorRouteMixin<T>,
         DeferredPushRouteMixin<T>,
-        CardRouteMixin<T> {
+        CardRouteMixin<T>,
+        PredictiveBackMotion<T> {
   PagedSheetRoute({required this.builder});
 
   final WidgetBuilder builder;

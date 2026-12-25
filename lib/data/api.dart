@@ -1204,18 +1204,22 @@ class TiebaApi {
   }
 
   /// 获取当前登录用户关注的全部贴吧（自动分页拉完 `forumGuide`）。
+  ///
+  /// 与 `TiebaLite`（`ITiebaApi.allForumGuideFlow`）及 `Oolong`
+  /// （`LikeRemoteDataSource.forumGuide`）一致使用 `call_from=3`，避免部分账号
+  /// 走 `call_from=4` 或旧推荐列表接口时被截断在 200 个（issue #41）。
   Future<List<FollowedForum>> followedForums() async {
     final cred = credentialProvider();
     if (cred.bduss.isEmpty) return const [];
     final all = <FollowedForum>[];
     final seenIds = <int>{};
     var pageNo = 1;
-    while (pageNo <= 20) {
+    while (pageNo <= 50) {
       final j = await _postOfficialJson(
         '/c/f/forum/forumGuide',
         {
           'sort_type': '3',
-          'call_from': '4',
+          'call_from': '3',
           'page_no': '$pageNo',
           'res_num': '50',
           'top_forum_num': '0',

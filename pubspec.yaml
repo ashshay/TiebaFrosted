@@ -2,7 +2,7 @@
 description: "TiebaFrosted — 贴吧客户端，MD Glass 设计体系（Prism 液态玻璃 × Material 3 Expressive），Flutter 实现。"
 publish_to: 'none'
 
-version: 2.0.1+2042
+version: 2.0.2+2043
 
 environment:
   sdk: ^3.10.0

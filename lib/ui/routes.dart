@@ -18,6 +18,7 @@ import 'chrome.dart';
 import 'nav.dart';
 import 'official_client.dart';
 import 'share.dart';
+import 'thread_images.dart';
 import 'pages/about_page.dart';
 import 'pages/background_settings_page.dart';
 import 'pages/chat_page.dart';
@@ -396,6 +397,7 @@ Future<void> openImageViewer(
   required List<RichImageNode> images,
   int initialIndex = 0,
   bool hasMore = false,
+  bool eagerLoadMore = false,
   ImageBatchLoader? onLoadMore,
 }) => pushLightboxPage(
   context,
@@ -403,9 +405,59 @@ Future<void> openImageViewer(
     images: images,
     initialIndex: initialIndex,
     hasMore: hasMore,
+    eagerLoadMore: eagerLoadMore,
     onLoadMore: onLoadMore,
   ),
 );
+
+/// 动态页等尚未点入帖子时看图：先用卡片预览图零等待打开，同时后台按页拉取整条帖子
+/// 全部楼层的图片并去重衔接，支持直接左右顺序浏览全帖图片。
+Future<void> openThreadPreviewImages(
+  BuildContext context, {
+  required TiebaThread thread,
+  required List<RichImageNode> images,
+  int initialIndex = 0,
+}) {
+  final threadId = thread.effectiveId;
+  if (threadId <= 0 || images.isEmpty) {
+    return openImageViewer(
+      context,
+      images: images,
+      initialIndex: initialIndex,
+    );
+  }
+  TiebaRepo? repo;
+  try {
+    repo = context.read<TiebaRepo>();
+  } on Object {
+    repo = null;
+  }
+  if (repo == null) {
+    return openImageViewer(
+      context,
+      images: images,
+      initialIndex: initialIndex,
+    );
+  }
+  final activeRepo = repo;
+  final pager = ThreadImageFeedPager(
+    seedImages: images,
+    fetchPage: (page) => activeRepo.getThreadPage(
+      threadId: threadId,
+      forumId: thread.forumId,
+      page: page,
+      recordHistory: false,
+    ),
+  );
+  return openImageViewer(
+    context,
+    images: images,
+    initialIndex: initialIndex,
+    hasMore: true,
+    eagerLoadMore: true,
+    onLoadMore: pager.loadMore,
+  );
+}
 
 Future<void> openVideoPlayer(
   BuildContext context, {

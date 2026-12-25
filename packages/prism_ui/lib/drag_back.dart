@@ -7,6 +7,7 @@ import 'package:flutter/physics.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/motion.dart';
+import 'package:prism_ui/predictive_back.dart';
 
 /// iOS 27's interactive pop, as measured on the simulator: the page trails
 /// the finger on a stiff spring, pops when the distance dragged plus the
@@ -465,6 +466,9 @@ class _DragBackGestureRecognizer extends HorizontalDragGestureRecognizer
     PointerDeviceKind pointerDeviceKind,
     double? deviceTouchSlop,
   ) {
+    if (!route._canDragBack || PredictiveBack.coordinator.fallbackInProgress) {
+      return false;
+    }
     return globalDistanceMoved * towardEnd >
         route.dragBackSlopOf(pointerDeviceKind, gestureSettings);
   }
@@ -508,6 +512,14 @@ class _DismissGestureRecognizer extends PanGestureRecognizer
 
   @override
   void handleEvent(PointerEvent event) {
+    if (event is PointerMoveEvent &&
+        axis == null &&
+        (!route._canDragBack ||
+            PredictiveBack.coordinator.fallbackInProgress)) {
+      _down = null;
+      resolve(GestureDisposition.rejected);
+      return;
+    }
     final down = _down;
     if (event is PointerMoveEvent && axis == null && down != null) {
       final moved = event.position - down;
