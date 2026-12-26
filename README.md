@@ -184,6 +184,10 @@ flutter run -d windows
 - `android/app/build.gradle.kts` 把 `compileSdk` 固定为 **37**（`flutter_local_notifications` 23 的 AAR 元数据硬要求 API 37）。
 - `compileOptions` 开启了 `isCoreLibraryDesugaringEnabled` 并依赖 `com.android.tools:desugar_jdk_libs`（该插件对 `java.time` 的硬要求）。
 - 通知栏图标位于 `res/drawable-*/ic_stat_oksign.png`，更换应用图标时记得同步更新。
+- `--target-platform android-arm64` 只收窄 Flutter 引擎和 `libapp.so`，插件 AAR 自带的
+  `libdartjni.so` / `libdatastore_shared_counter.so` 仍含多架构；`build.gradle.kts` 会在该参数下
+  自动 `packaging.jniLibs.excludes` 其他 ABI（issue #35），不要删掉，否则 arm64 包会重新混入
+  `armeabi-v7a` / `x86_64`。
 
 ### 发版前必读
 

@@ -3,6 +3,15 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// `flutter build apk --release --target-platform android-arm64` 只会把 Flutter 引擎和
+// libapp.so 收窄到 arm64，插件 AAR 自带的多架构 .so 仍会原样打进来（issue #35）：
+// shared_preferences_android / path_provider_android 经 jni 带入 libdartjni.so，
+// shared_preferences_android 经 Jetpack DataStore 带入 libdatastore_shared_counter.so。
+// 这里在仅 arm64 构建时显式剔除其他 ABI，通用包的构建不受影响。
+val isArm64OnlyBuild = (project.findProperty("target-platform") as String?)
+    ?.split(",")
+    ?.map { it.trim() } == listOf("android-arm64")
+
 android {
     namespace = "com.tiebafrosted.app"
     // flutter_local_notifications 23 需要 API 37；Flutter 默认仍是 36。
@@ -14,6 +23,18 @@ android {
         isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    if (isArm64OnlyBuild) {
+        packaging {
+            jniLibs {
+                excludes += setOf(
+                    "lib/armeabi-v7a/**",
+                    "lib/x86/**",
+                    "lib/x86_64/**",
+                )
+            }
+        }
     }
 
     defaultConfig {
