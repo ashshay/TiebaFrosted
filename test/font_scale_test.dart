@@ -10,7 +10,6 @@ import 'package:tieba_frosted/ui/chrome.dart';
 import 'package:tieba_frosted/ui/localizations.dart';
 import 'package:tieba_frosted/ui/pages/settings_font_page.dart';
 import 'package:tieba_frosted/ui/theme.dart';
-import 'package:tieba_frosted/ui/widgets/common.dart';
 
 const _size = Size(412, 915);
 
@@ -171,20 +170,8 @@ void main() {
         .style!
         .fontSize!;
 
-    // 标题 +1 档
-    final titleRow = find.ancestor(
-      of: find.text('帖子标题与列表标题'),
-      matching: find.byType(Row),
-    );
-    await tester.tap(
-      find.descendant(
-        of: find.ancestor(
-          of: find.text('标题'),
-          matching: find.byType(FrostedCard),
-        ),
-        matching: find.text('+'),
-      ),
-    );
+    // 标题字号 +1 档（行距也有独立 + 按钮，按语义标签精确定位）
+    await tester.tap(find.bySemanticsLabel('增大标题'));
     await tester.pumpAndSettle();
 
     expect(settings.tuningOf(FontCategory.title).scale, 1.05);
@@ -197,7 +184,6 @@ void main() {
       bodyBefore,
       reason: '标题的字号不应该带动正文',
     );
-    expect(titleRow, findsWidgets);
   });
 
   testWidgets('字重档位与全部重置', (tester) async {

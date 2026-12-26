@@ -482,7 +482,7 @@ class _FrostedShellState extends State<FrostedShell>
     );
     final twoPane = context.canShowTwoPane;
     final homeFab = isM3 && _currentTab == DockTab.home && isLoggedIn
-        ? FloatingActionButton.circular(
+        ? FloatingActionButton(
             tooltip: '一键签到',
             onPressed: () => unawaited(runOneClickOkSign(context)),
             icon: const GlyphIcon(FrostedGlyphs.calendarCheck, size: 24),
@@ -541,6 +541,7 @@ class _FrostedShellState extends State<FrostedShell>
           // 再把整对框进 840 只会浪费平板给的空间。
           capped: !twoPane,
           floatingActionButton: homeFab,
+          reserveFloatingFabSlot: isM3 && isLoggedIn,
           tintSelection:
               liquidGlass != LiquidGlassLevel.off &&
               dockGlassStyle == DockGlassPreset.crystal,

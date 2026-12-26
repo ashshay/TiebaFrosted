@@ -234,6 +234,30 @@ class _SubPostsPageState extends State<SubPostsPage> {
         postId: sub.id,
         agree: nextAgree,
         objType: 2,
+        agreeType: 2,
+      );
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() => _subPosts[idx] = sub);
+      showFrostedToast(context, cleanError(e), level: BannerLevel.error);
+    }
+  }
+
+  Future<void> _toggleSubDisagree(int idx) async {
+    if (!await ensureLoggedIn(context, reason: '登录后即可表态')) return;
+    if (!mounted) return;
+    final sub = _subPosts[idx];
+    final nextDisagree = !sub.agree.isDisagreed;
+    setState(
+      () => _subPosts[idx] = sub.copyWith(agree: sub.agree.toggleDisagree()),
+    );
+    try {
+      await context.read<TiebaRepo>().opAgree(
+        threadId: widget.threadId,
+        postId: sub.id,
+        agree: nextDisagree,
+        objType: 2,
+        agreeType: 5,
       );
     } on Object catch (e) {
       if (!mounted) return;
@@ -422,6 +446,7 @@ class _SubPostsPageState extends State<SubPostsPage> {
       foot: hideReplyComposer
           ? null
           : FrostedBlurBar(
+              isBottomBar: true,
               child: Padding(
                 padding: EdgeInsets.fromLTRB(14, 8, 14, bottom + 8),
                 child: Center(
@@ -588,6 +613,7 @@ class _SubPostsPageState extends State<SubPostsPage> {
                                   _showSubActions(sub),
                                 ),
                                 onAgreeTap: () => _toggleSubAgree(i),
+                                onDisagreeTap: () => _toggleSubDisagree(i),
                                 onLinkTap: (url) => openTiebaUrl(context, url),
                                 onAtTap: (uid, name) => openUserProfile(
                                   context,

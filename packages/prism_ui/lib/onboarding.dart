@@ -5,6 +5,7 @@ import 'package:prism_ui/common_button.dart';
 import 'package:prism_ui/context.dart';
 import 'package:prism_ui/fade_through.dart';
 import 'package:prism_ui/icons/icons.dart';
+import 'package:prism_ui/m3_glass.dart';
 import 'package:prism_ui/motion.dart';
 import 'package:prism_ui/navigation_bar.dart' as m3_nav;
 import 'package:prism_ui/navigation_dock.dart';
@@ -359,11 +360,141 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
   Widget _buildSandbox(BuildContext context, {required bool compact}) {
     final scheme = context.colorScheme;
     final isM3 = widget.currentStyle == UiStyle.material3;
+    final useM3Glass = isM3 && context.isM3GlassOn;
     final radius = isM3 ? M3Corner.xl : AppCorner.lg;
     final bg = SurfaceLevel.page.colorOf(scheme, m3: isM3);
     final barBg = isM3
         ? scheme.surfaceContainer
         : SurfaceLevel.floatingOf(scheme).colorOf(scheme);
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // 微缩顶栏
+        useM3Glass
+            ? M3GlassSurface(
+                tier: M3GlassTier.chrome,
+                baseAlpha: 0.74,
+                baseSigma: 16.0,
+                borderEdges: M3GlassBorderEdges.bottom,
+                enableSheen: false,
+                child: SizedBox(
+                  height: 44,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: Row(
+                      children: [
+                        Text(
+                          'Material 3 Expressive',
+                          style: AppTextStyle.callout
+                              .of(context, emphasized: true)
+                              .copyWith(color: scheme.onSurface),
+                        ),
+                        const Spacer(),
+                        GlyphIcon(
+                          Glyphs.sparkles,
+                          size: 16,
+                          color: scheme.primary,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              )
+            : Container(
+                height: isM3 ? 44 : 46,
+                color: barBg,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Row(
+                  children: [
+                    Text(
+                      isM3 ? 'Material 3 Expressive' : 'Prism 液态玻璃',
+                      style: AppTextStyle.callout
+                          .of(context, emphasized: true)
+                          .copyWith(color: scheme.onSurface),
+                    ),
+                    const Spacer(),
+                    GlyphIcon(
+                      isM3 ? Glyphs.sparkles : Glyphs.palette,
+                      size: 16,
+                      color: scheme.primary,
+                    ),
+                  ],
+                ),
+              ),
+        Padding(
+          padding: EdgeInsets.all(compact ? 12 : 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              widget.sampleCardBuilder(context),
+              SizedBox(height: compact ? 10 : 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  FilterChip(
+                    label: '实时预览',
+                    selected: _sandboxFilter,
+                    onSelected: (v) => setState(() => _sandboxFilter = v),
+                  ),
+                  Switch(
+                    value: _sandboxSwitch,
+                    onChanged: (v) => setState(() => _sandboxSwitch = v),
+                  ),
+                  FilledTonalButton(
+                    onPressed: () =>
+                        setState(() => _sandboxSwitch = !_sandboxSwitch),
+                    child: const Text('点按体验'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        // 底部真实导航预览
+        MediaQuery.removePadding(
+          context: context,
+          removeBottom: true,
+          removeTop: true,
+          child: isM3
+              ? (context.m3DockLayout == M3DockLayout.floating
+                    ? Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                        child: m3_nav.M3FloatingNavigationBar(
+                          destinations: [
+                            for (final d in widget.previewDestinations)
+                              m3_nav.NavigationDestination(
+                                icon: d.icon ?? const SizedBox.shrink(),
+                                glyph: d.icon == null ? d.glyph : null,
+                                label: d.label,
+                              ),
+                          ],
+                          selectedIndex: 0,
+                          onDestinationSelected: (_) {},
+                        ),
+                      )
+                    : m3_nav.NavigationBar(
+                        destinations: [
+                          for (final d in widget.previewDestinations)
+                            m3_nav.NavigationDestination(
+                              icon: d.icon ?? const SizedBox.shrink(),
+                              glyph: d.icon == null ? d.glyph : null,
+                              label: d.label,
+                            ),
+                        ],
+                        selectedIndex: 0,
+                        onDestinationSelected: (_) {},
+                      ))
+              : NavigationDock(
+                  destinations: widget.previewDestinations,
+                  selectedIndex: 0,
+                  onSelected: (_) {},
+                  style: NavigationDockStyle.floating,
+                ),
+        ),
+      ],
+    );
 
     return Container(
       decoration: ShapeDecoration(
@@ -375,89 +506,30 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
         ),
       ),
       clipBehavior: Clip.antiAlias,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // 微缩顶栏
-          Container(
-            height: isM3 ? 44 : 46,
-            color: barBg,
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            child: Row(
-              children: [
-                Text(
-                  isM3 ? 'Material 3 Expressive' : 'Prism 液态玻璃',
-                  style: AppTextStyle.callout
-                      .of(context, emphasized: true)
-                      .copyWith(color: scheme.onSurface),
-                ),
-                const Spacer(),
-                GlyphIcon(
-                  isM3 ? Glyphs.sparkles : Glyphs.palette,
-                  size: 16,
-                  color: scheme.primary,
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: EdgeInsets.all(compact ? 12 : 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                widget.sampleCardBuilder(context),
-                SizedBox(height: compact ? 10 : 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    FilterChip(
-                      label: '实时预览',
-                      selected: _sandboxFilter,
-                      onSelected: (v) => setState(() => _sandboxFilter = v),
-                    ),
-                    Switch(
-                      value: _sandboxSwitch,
-                      onChanged: (v) => setState(() => _sandboxSwitch = v),
-                    ),
-                    FilledTonalButton(
-                      onPressed: () =>
-                          setState(() => _sandboxSwitch = !_sandboxSwitch),
-                      child: const Text('点按体验'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          // 底部真实导航预览
-          MediaQuery.removePadding(
-            context: context,
-            removeBottom: true,
-            removeTop: true,
-            child: isM3
-                ? m3_nav.NavigationBar(
-                    destinations: [
-                      for (final d in widget.previewDestinations)
-                        m3_nav.NavigationDestination(
-                          icon: d.icon ?? const SizedBox.shrink(),
-                          glyph: d.icon == null ? d.glyph : null,
-                          label: d.label,
+      child: useM3Glass
+          ? BackdropGroup(
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            scheme.primaryContainer.withValues(alpha: 0.36),
+                            scheme.tertiaryContainer.withValues(alpha: 0.28),
+                            scheme.secondaryContainer.withValues(alpha: 0.32),
+                          ],
                         ),
-                    ],
-                    selectedIndex: 0,
-                    onDestinationSelected: (_) {},
-                  )
-                : NavigationDock(
-                    destinations: widget.previewDestinations,
-                    selectedIndex: 0,
-                    onSelected: (_) {},
-                    style: NavigationDockStyle.floating,
+                      ),
+                    ),
                   ),
-          ),
-        ],
-      ),
+                  content,
+                ],
+              ),
+            )
+          : content,
     );
   }
 }
@@ -660,7 +732,7 @@ class _StylePickStep extends StatelessWidget {
           selected: currentStyle == UiStyle.material3,
           title: 'Material 3 Expressive',
           badge: '2.0 新增',
-          subtitle: 'Expressive 悬浮底栏 · 分段圆角卡片 · 动态色阶与水波纹 · 更省电',
+          subtitle: '色调毛玻璃 · 贴底/悬浮双底栏 · 动态色阶 · 轻快省电',
           icon: Glyphs.sparkles,
           onTap: () => onChanged(UiStyle.material3),
         ),

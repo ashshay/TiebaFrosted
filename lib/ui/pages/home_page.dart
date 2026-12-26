@@ -241,7 +241,7 @@ class _HomePageState extends State<HomePage> {
                 icon: const GlyphIcon(FrostedGlyphs.search, size: 20),
               ),
             ),
-          // M3 模式下主壳悬浮底栏右侧已并排圆形「一键签到」FAB，顶栏不再重复放置。
+          // M3 模式下主壳底栏右上方已放置「一键签到」FAB，顶栏不再重复放置。
           if (isLoggedIn && !isM3)
             PressScale(
               scale: 0.92,

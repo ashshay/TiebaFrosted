@@ -11,6 +11,7 @@ import 'package:prism_ui/common_button.dart';
 import 'package:prism_ui/context.dart';
 import 'package:prism_ui/input.dart';
 import 'package:prism_ui/liquid_glass.dart';
+import 'package:prism_ui/m3_glass.dart';
 import 'package:prism_ui/motion.dart';
 import 'package:prism_ui/navigation_dock.dart';
 import 'package:prism_ui/predictive_back.dart';
@@ -53,7 +54,7 @@ Future<T?> showFloatingDialog<T>({
   return Navigator.of(context).push<T>(
     _AlertRoute<T>(
       barrierColor: isM3
-          ? context.colorScheme.m3Scrim
+          ? m3ModalScrimOf(context)
           : context.colorScheme.alertScrim,
       barrierDismissible: dismissible,
       barrierLabel: dismissible ? UiLocalizations.of(context).close : null,
@@ -93,7 +94,33 @@ class _AlertRoute<T> extends PopupRoute<T>
 
   @override
   Duration get transitionDuration =>
-      isM3 ? M3Motion.defaultSpatialDuration : _alertDuration;
+      isM3 ? M3Motion.fastSpatialDuration : _alertDuration;
+
+  @override
+  Duration get reverseTransitionDuration =>
+      isM3 ? const Duration(milliseconds: 120) : _alertDuration;
+
+  @override
+  Widget buildModalBarrier() {
+    if (!isM3) return super.buildModalBarrier();
+    final barrier = ModalBarrier(
+      dismissible: barrierDismissible,
+      semanticsLabel: barrierLabel,
+      barrierSemanticsDismissible: semanticsDismissible,
+      onDismiss: onBarrierDismiss,
+    );
+    if (offstage) return barrier;
+    return AnimatedBuilder(
+      animation: animation!,
+      builder: (_, child) => ColoredBox(
+        color: barrierColor.withValues(
+          alpha: barrierColor.a * Curves.easeOut.transform(animation!.value),
+        ),
+        child: child,
+      ),
+      child: barrier,
+    );
+  }
 
   @override
   Widget buildTransitions(
@@ -106,21 +133,7 @@ class _AlertRoute<T> extends PopupRoute<T>
       return super.buildTransitions(context, animation, secondaryAnimation, child);
     }
     if (context.disableAnimations) return child;
-    final curve = CurvedAnimation(
-      parent: animation,
-      curve: M3Motion.springCurve(
-        M3Motion.defaultSpatial,
-        M3Motion.defaultSpatialDuration,
-      ),
-      reverseCurve: Easing.standardAccelerate,
-    );
-    return FadeTransition(
-      opacity: curve,
-      child: ScaleTransition(
-        scale: Tween<double>(begin: 0.92, end: 1.0).animate(curve),
-        child: child,
-      ),
-    );
+    return _M3AlertTransition(animation: animation, child: child);
   }
 
   @override
@@ -134,6 +147,77 @@ class _AlertRoute<T> extends PopupRoute<T>
       explicitChildNodes: true,
       child: SafeArea(child: Builder(builder: builder)),
     );
+  }
+}
+
+class _M3AlertTransition extends StatefulWidget {
+  const _M3AlertTransition({required this.animation, required this.child});
+
+  final Animation<double> animation;
+  final Widget child;
+
+  @override
+  State<_M3AlertTransition> createState() => _M3AlertTransitionState();
+}
+
+class _M3AlertTransitionState extends State<_M3AlertTransition> {
+  static final Curve _enterCurve = M3Motion.springCurve(
+    M3Motion.fastSpatial,
+    M3Motion.fastSpatialDuration,
+  );
+
+  bool _reversing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _reversing = _isReverse(widget.animation.status);
+    widget.animation.addStatusListener(_onStatus);
+  }
+
+  @override
+  void didUpdateWidget(_M3AlertTransition oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.animation != oldWidget.animation) {
+      oldWidget.animation.removeStatusListener(_onStatus);
+      _reversing = _isReverse(widget.animation.status);
+      widget.animation.addStatusListener(_onStatus);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.animation.removeStatusListener(_onStatus);
+    super.dispose();
+  }
+
+  bool _isReverse(AnimationStatus status) =>
+      status == AnimationStatus.reverse || status == AnimationStatus.dismissed;
+
+  void _onStatus(AnimationStatus status) {
+    final next = _isReverse(status);
+    if (next != _reversing) setState(() => _reversing = next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final glassOn = context.isM3GlassOn;
+    final enterCurve = CurvedAnimation(
+      parent: widget.animation,
+      curve: _enterCurve,
+      reverseCurve: Curves.easeInCubic,
+    );
+    final scale = ScaleTransition(
+      scale: Tween<double>(
+        begin: _reversing ? 0.94 : 0.92,
+        end: 1.0,
+      ).animate(enterCurve),
+      child: widget.child,
+    );
+    // 入场期间不在 BackdropFilter 外层套 FadeTransition，确保毛玻璃首帧即现；
+    // 退出时用 120ms 淡出 + 微缩迅速利落退场。
+    if (glassOn && !_reversing) return scale;
+    return FadeTransition(opacity: enterCurve, child: scale);
   }
 }
 
@@ -391,6 +475,38 @@ class _AlertFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (isM3 && context.isM3GlassOn) {
+      final dark = context.colorScheme.brightness == Brightness.dark;
+      return AnimatedPadding(
+        padding: MediaQuery.viewInsetsOf(context) + _inset,
+        duration: Duration.zero,
+        child: MediaQuery.removeViewInsets(
+          removeLeft: true,
+          removeTop: true,
+          removeRight: true,
+          removeBottom: true,
+          context: context,
+          child: Align(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: _minWidth),
+              child: M3GlassSurface(
+                tier: M3GlassTier.overlay,
+                baseColor: dark ? color : null,
+                baseAlpha: dark ? 0.76 : 0.74,
+                baseSigma: 22.0,
+                borderRadius: BorderRadius.circular(corner),
+                borderEdges: M3GlassBorderEdges.none,
+                grouped: false,
+                elevation: 6,
+                enableSheen: false,
+                animate: false,
+                child: child,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     final shape = isM3
         ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(corner))
         : AppShape.all(corner);

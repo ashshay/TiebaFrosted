@@ -13,11 +13,12 @@ import '../theme.dart';
 import 'author_remark.dart';
 import 'common.dart';
 import 'glyphs.dart';
+import 'origin_thread_card.dart';
 import 'press_scale.dart';
 import 'remote_image.dart';
 import 'rich_text.dart';
 
-/// 评论区纵向节奏的基准值，设置里的「行距与留白」（[FrostedSettings.commentSpacing]）
+/// 评论区纵向节奏的基准值，设置里的「楼层间距与留白」（[FrostedSettings.commentSpacing]）
 /// 按比例缩放这一整套：1.0 就是默认的这套数值。
 ///
 /// 卡片 12dp 内边距 / 楼间距 8dp，融合楼间距 14dp，楼内上下留白 8dp。
@@ -62,9 +63,11 @@ class PostTile extends StatelessWidget {
     this.commentStyle,
     this.showUsername,
     this.hideMedia,
+    this.hideIpAddress,
     this.spacing,
     this.onAuthorTap,
     this.onAgreeTap,
+    this.onDisagreeTap,
     this.onReplyTap,
     this.onCopyTap,
     this.onSubPostsTap,
@@ -73,6 +76,7 @@ class PostTile extends StatelessWidget {
     this.onAtTap,
     this.onImageTap,
     this.onVideoTap,
+    this.onOriginThreadTap,
   });
 
   final TiebaPost post;
@@ -89,11 +93,13 @@ class PostTile extends StatelessWidget {
   final CommentStyle? commentStyle;
   final bool? showUsername;
   final bool? hideMedia;
+  final bool? hideIpAddress;
 
   /// 评论区松紧（1.0 = 默认）。为空时从设置里取。
   final double? spacing;
   final VoidCallback? onAuthorTap;
   final VoidCallback? onAgreeTap;
+  final VoidCallback? onDisagreeTap;
   final VoidCallback? onReplyTap;
 
   /// 长按正文：直接打开「复制」面板（可长按框选），不用先进菜单。
@@ -104,6 +110,7 @@ class PostTile extends StatelessWidget {
   final void Function(int uid, String name)? onAtTap;
   final void Function(List<RichImageNode> images, int index)? onImageTap;
   final void Function(RichVideoNode video)? onVideoTap;
+  final void Function(TiebaOriginThread origin)? onOriginThreadTap;
 
   bool get _isLz => lzUserId > 0 && post.author.id == lzUserId;
 
@@ -118,11 +125,16 @@ class PostTile extends StatelessWidget {
     final CommentStyle style;
     final bool showUser;
     final bool hideMediaFlag;
+    final bool hideIpFlag;
     final double spacingFactor;
-    if (commentStyle != null && showUsername != null && hideMedia != null) {
+    if (commentStyle != null &&
+        showUsername != null &&
+        hideMedia != null &&
+        hideIpAddress != null) {
       style = commentStyle!;
       showUser = showUsername!;
       hideMediaFlag = hideMedia!;
+      hideIpFlag = hideIpAddress!;
       spacingFactor = spacing ?? 1.0;
     } else {
       final slice = context
@@ -132,6 +144,7 @@ class PostTile extends StatelessWidget {
               CommentStyle commentStyle,
               bool showUsername,
               bool hideMedia,
+              bool hideIpAddress,
               double spacing,
             })
           >(
@@ -139,12 +152,14 @@ class PostTile extends StatelessWidget {
               commentStyle: s.commentStyle,
               showUsername: s.showBothUsernameAndNickname,
               hideMedia: s.hideMedia,
+              hideIpAddress: s.hideIpAddress,
               spacing: s.commentSpacing,
             ),
           );
       style = commentStyle ?? slice.commentStyle;
       showUser = showUsername ?? slice.showUsername;
       hideMediaFlag = hideMedia ?? slice.hideMedia;
+      hideIpFlag = hideIpAddress ?? slice.hideIpAddress;
       spacingFactor = spacing ?? slice.spacing;
     }
     // 首楼（主楼）始终是一张卡片：融合样式只改回复区。楼中楼页顶部那块
@@ -154,6 +169,7 @@ class PostTile extends StatelessWidget {
         context,
         showUsername: showUser,
         hideMedia: hideMediaFlag,
+        hideIpAddress: hideIpFlag,
         spacing: spacingFactor,
       );
     }
@@ -161,6 +177,7 @@ class PostTile extends StatelessWidget {
       context,
       showUsername: showUser,
       hideMedia: hideMediaFlag,
+      hideIpAddress: hideIpFlag,
       spacing: spacingFactor,
     );
   }
@@ -169,6 +186,7 @@ class PostTile extends StatelessWidget {
     BuildContext context, {
     required bool showUsername,
     required bool hideMedia,
+    required bool hideIpAddress,
     required double spacing,
   }) {
     final scheme = context.colorScheme;
@@ -182,7 +200,7 @@ class PostTile extends StatelessWidget {
       userName: showUsername ? post.author.atUserName : '',
       floor: post.floor,
       time: post.time,
-      ipAddress: post.author.ipAddress,
+      ipAddress: hideIpAddress ? '' : post.author.ipAddress,
     );
     return FrostedCard(
       // 单楼留白比默认的 14 再收 2dp，并跟随设置里的松紧缩放。
@@ -239,6 +257,10 @@ class PostTile extends StatelessWidget {
                             const SizedBox(width: 6),
                             FrostedTag(label: '吧务', color: context.warning),
                           ],
+                          if (post.isTopAgreePost) ...[
+                            const SizedBox(width: 6),
+                            FrostedTag(label: '神评', color: scheme.error),
+                          ],
                           if (post.author.levelId > 0) ...[
                             const SizedBox(width: 6),
                             FrostedTag(
@@ -282,6 +304,20 @@ class PostTile extends StatelessWidget {
             SizedBox(height: 6 * spacing),
           ],
           _buildContent(context, hideMedia: hideMedia, scheme: scheme),
+          if (post.originThread?.hasAnyInfo ?? false) ...[
+            SizedBox(height: floorHeaderGap * spacing),
+            Builder(
+              builder: (innerContext) => OriginThreadCard(
+                origin: post.originThread!,
+                hideMedia: hideMedia,
+                compact: !_isMainPost,
+                onTap: onOriginThreadTap == null
+                    ? null
+                    : () => onOriginThreadTap!(post.originThread!),
+                onImageTap: onImageTap,
+              ),
+            ),
+          ],
           if (!isFirstFloor && _subPostTotal > 0) ...[
             SizedBox(height: floorHeaderGap * spacing),
             // 卡片内层的底色要取卡片这一层的下一级，所以取内层 context。
@@ -297,6 +333,10 @@ class PostTile extends StatelessWidget {
           Row(
             children: [
               _buildCardAgree(context, scheme),
+              if (onDisagreeTap != null) ...[
+                const SizedBox(width: 6),
+                _buildCardDisagree(context, scheme),
+              ],
               const SizedBox(width: 12),
               if (onReplyTap != null)
                 PressScale(
@@ -348,6 +388,7 @@ class PostTile extends StatelessWidget {
     BuildContext context, {
     required bool showUsername,
     required bool hideMedia,
+    required bool hideIpAddress,
     required double spacing,
   }) {
     final scheme = context.colorScheme;
@@ -360,7 +401,7 @@ class PostTile extends StatelessWidget {
       userName: showUsername ? post.author.atUserName : '',
       floor: post.floor,
       time: post.time,
-      ipAddress: post.author.ipAddress,
+      ipAddress: hideIpAddress ? '' : post.author.ipAddress,
     );
     final showSubPosts = !isFirstFloor && _subPostTotal > 0;
 
@@ -420,6 +461,10 @@ class PostTile extends StatelessWidget {
                               const SizedBox(width: 6),
                               FrostedTag(label: '吧务', color: context.warning),
                             ],
+                            if (post.isTopAgreePost) ...[
+                              const SizedBox(width: 6),
+                              FrostedTag(label: '神评', color: scheme.error),
+                            ],
                             // 等级徽标与卡片样式一致：融合样式只是没卡面，不该少信息。
                             if (post.author.levelId > 0) ...[
                               const SizedBox(width: 6),
@@ -455,8 +500,19 @@ class PostTile extends StatelessWidget {
                   ],
                   SizedBox(height: 4 * spacing),
                   _buildContent(context, hideMedia: hideMedia, scheme: scheme),
+                  if (post.originThread?.hasAnyInfo ?? false) ...[
+                    SizedBox(height: 6 * spacing),
+                    OriginThreadCard(
+                      origin: post.originThread!,
+                      hideMedia: hideMedia,
+                      onTap: onOriginThreadTap == null
+                          ? null
+                          : () => onOriginThreadTap!(post.originThread!),
+                      onImageTap: onImageTap,
+                    ),
+                  ],
                   SizedBox(height: 4 * spacing),
-                  // 操作行贴右下角：回复在前、点赞在后。两颗按钮的宽度由固定计数位
+                  // 操作行贴右下角：回复在前、点赞（和踩）在后。两颗按钮的宽度由固定计数位
                   // 保证恒定，所以整行在每一楼都停在同一列。
                   Align(
                     alignment: Alignment.centerRight,
@@ -468,6 +524,10 @@ class PostTile extends StatelessWidget {
                           const SizedBox(width: 4),
                         ],
                         _buildMergedAgree(context, scheme),
+                        if (onDisagreeTap != null) ...[
+                          const SizedBox(width: 2),
+                          _buildMergedDisagree(context, scheme),
+                        ],
                       ],
                     ),
                   ),
@@ -671,6 +731,64 @@ class PostTile extends StatelessWidget {
                 color: color,
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 卡片样式的点踩按钮。
+  Widget _buildCardDisagree(BuildContext context, ColorScheme scheme) {
+    final active = post.agree.isDisagreed;
+    final color = active ? scheme.primary : scheme.onSurfaceVariant;
+    return Semantics(
+      button: true,
+      label: active ? '取消点踩' : '踩',
+      child: PressScale(
+        scale: 0.94,
+        child: FrostedTapSurface(
+          onPressed: () {
+            Haptics.lightImpact();
+            onDisagreeTap!();
+          },
+          pill: true,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: GlyphIcon(
+              FrostedGlyphs.dislike,
+              size: 16,
+              color: color,
+              fill: active ? 1 : 0,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 融合样式的点踩按钮。
+  Widget _buildMergedDisagree(BuildContext context, ColorScheme scheme) {
+    final active = post.agree.isDisagreed;
+    final color = active ? scheme.primary : scheme.onSurfaceVariant;
+    return Semantics(
+      button: true,
+      label: active ? '取消点踩' : '踩',
+      child: PressScale(
+        scale: 0.94,
+        child: FrostedTapSurface(
+          onPressed: () {
+            Haptics.lightImpact();
+            onDisagreeTap!();
+          },
+          pill: true,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            child: GlyphIcon(
+              FrostedGlyphs.dislike,
+              size: 15,
+              color: color,
+              fill: active ? 1 : 0,
+            ),
           ),
         ),
       ),

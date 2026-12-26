@@ -219,6 +219,86 @@ class _SettingsBlockPageState extends State<SettingsBlockPage> {
                   ),
               ],
             ),
+          const FrostedSectionTitle('净化与内容过滤'),
+          FrostedSettingsGroup(
+            children: [
+              FrostedListRow(
+                title: const Text('隐藏 IP 属地'),
+                subtitle: const Text('在卡片、楼层、楼中楼与用户主页隐藏属地信息'),
+                trailing: Switch(
+                  value: settings.hideIpAddress,
+                  onChanged: settings.setHideIpAddress,
+                ),
+                onPressed: () =>
+                    settings.setHideIpAddress(!settings.hideIpAddress),
+              ),
+              FrostedListRow(
+                title: const Text('低等级回复过滤'),
+                subtitle: Text(
+                  settings.minPostLevel <= 0
+                      ? '已关闭（保留所有等级）'
+                      : '隐藏低于 Lv.${settings.minPostLevel} 的回复（保留楼主、1楼、白名单与未知等级）',
+                ),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () async {
+                  final picked = await showFrostedChoices<int>(
+                    context,
+                    title: '低等级回复过滤',
+                    choices: [
+                      for (final lvl in [0, 2, 3, 4, 5, 6, 7, 8, 10, 12, 15])
+                        FrostedChoice(
+                          value: lvl,
+                          label: lvl == 0 ? '不过滤' : '隐藏低于 Lv.$lvl',
+                          selected: lvl == settings.minPostLevel,
+                        ),
+                    ],
+                  );
+                  if (picked != null) await settings.setMinPostLevel(picked);
+                },
+              ),
+              FrostedListRow(
+                title: const Text('过滤投票帖'),
+                subtitle: const Text('隐藏包含投票模块的主题帖'),
+                trailing: Switch(
+                  value: settings.blockPollThread,
+                  onChanged: settings.setBlockPollThread,
+                ),
+                onPressed: () =>
+                    settings.setBlockPollThread(!settings.blockPollThread),
+              ),
+              FrostedListRow(
+                title: const Text('过滤带货 / 推广帖'),
+                subtitle: const Text('隐藏广告推广及含返利短链的营销贴'),
+                trailing: Switch(
+                  value: settings.blockGoodsThread,
+                  onChanged: settings.setBlockGoodsThread,
+                ),
+                onPressed: () =>
+                    settings.setBlockGoodsThread(!settings.blockGoodsThread),
+              ),
+              FrostedListRow(
+                title: const Text('过滤打分帖'),
+                subtitle: const Text('隐藏评分互动类主题帖（thread_type=75）'),
+                trailing: Switch(
+                  value: settings.blockScoreThread,
+                  onChanged: settings.setBlockScoreThread,
+                ),
+                onPressed: () =>
+                    settings.setBlockScoreThread(!settings.blockScoreThread),
+              ),
+              FrostedListRow(
+                title: const Text('过滤抽奖帖'),
+                subtitle: const Text('隐藏抽奖活动类主题帖（thread_type=76）'),
+                trailing: Switch(
+                  value: settings.blockLotteryThread,
+                  onChanged: settings.setBlockLotteryThread,
+                ),
+                onPressed: () => settings.setBlockLotteryThread(
+                  !settings.blockLotteryThread,
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );

@@ -1,8 +1,13 @@
+import 'dart:io';
+
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/platform.dart';
+import '../../data/custom_font.dart';
 import '../../data/font_scale.dart';
+import '../../data/native_channels.dart';
 import '../../data/settings.dart';
 import '../font_tuning.dart';
 import '../widgets/common.dart';
@@ -19,8 +24,11 @@ class SettingsFontPage extends StatelessWidget {
     final settings = context.watch<FrostedSettings>();
     final scheme = context.colorScheme;
     final scalePercent = (settings.fontScale * 100).round();
+    final lineHeightPercent = (settings.lineHeightScale * 100).round();
     final untouched =
-        isDefaultFontTuning(settings.fontTuning) && (settings.fontScale - 1).abs() < 0.001;
+        isDefaultFontTuning(settings.fontTuning) &&
+        (settings.fontScale - 1).abs() < 0.001 &&
+        (settings.lineHeightScale - 1).abs() < 0.001;
 
     return FrostedPage(
       title: '字体与字号',
@@ -31,6 +39,7 @@ class SettingsFontPage extends StatelessWidget {
               Haptics.selectionClick();
               settings.resetFontTuning();
               settings.setFontScale(1);
+              settings.setLineHeightScale(1);
             },
             child: const Text('全部重置'),
           ),
@@ -103,6 +112,72 @@ class SettingsFontPage extends StatelessWidget {
               ),
             ),
           ),
+          const FrostedSectionTitle('阅读行距'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: FrostedCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Text('全局行距', style: AppTextStyle.subheadline.of(context)),
+                      const Spacer(),
+                      if (lineHeightPercent != 100) ...[
+                        FrostedTapSurface(
+                          onPressed: () {
+                            Haptics.selectionClick();
+                            settings.setLineHeightScale(1.0);
+                          },
+                          pill: true,
+                          fill: scheme.primary.withValues(alpha: 0.12),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            child: Text(
+                              '重置 100%',
+                              style: AppTextStyle.caption2.of(context).copyWith(
+                                color: scheme.primary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      Text(
+                        '$lineHeightPercent%',
+                        style: AppTextStyle.footnote.of(context).copyWith(
+                          color: scheme.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Slider(
+                    value: settings.lineHeightScale.clamp(
+                      minLineHeightScale,
+                      maxLineHeightScale,
+                    ),
+                    min: minLineHeightScale,
+                    max: maxLineHeightScale,
+                    divisions: 13,
+                    label: '$lineHeightPercent%',
+                    onChanged: settings.setLineHeightScale,
+                  ),
+                  Text(
+                    '调节文字行与行之间的垂直距离，与「评论区样式 → 楼层间距与留白」独立生效。',
+                    style: AppTextStyle.caption1.of(context).copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
           const FrostedSectionTitle('分类微调'),
           for (final category in FontCategory.values)
             Padding(
@@ -112,9 +187,51 @@ class SettingsFontPage extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(18, 4, 18, 0),
             child: Text(
-              '分类字号与全局缩放相乘生效；字重选「默认」时沿用各处原有设计。',
+              '分类字号与全局缩放相乘生效，分类行距与全局阅读行距相乘生效；字重选「默认」时沿用各处原有设计。',
               style: AppTextStyle.caption1.of(context).copyWith(
                 color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          const FrostedSectionTitle('自定义阅读字体'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: FrostedCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    settings.customFontName.isNotEmpty
+                        ? settings.customFontName
+                        : '系统默认字体',
+                    style: AppTextStyle.body
+                        .of(context)
+                        .copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '支持导入本地 TTF / OTF / TTC 字体文件，校验通过后即时生效。',
+                    style: AppTextStyle.caption1
+                        .of(context)
+                        .copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton(
+                        onPressed: () => _importCustomFont(context, settings),
+                        child: const Text('导入字体文件'),
+                      ),
+                      if (settings.customFontPath.isNotEmpty)
+                        OutlinedButton(
+                          onPressed: () => _resetCustomFont(context, settings),
+                          child: const Text('恢复默认字体'),
+                        ),
+                    ],
+                  ),
+                ],
               ),
             ),
           ),
@@ -185,6 +302,30 @@ class _CategoryCard extends StatelessWidget {
               (FontWeightChoice.bold, '特粗'),
             ],
           ),
+          if (category.supportsLineHeight) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Text(
+                  '行距微调',
+                  style: AppTextStyle.caption1.of(context).copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                const Spacer(),
+                _ScaleStepper(
+                  label: '${category.label}行距',
+                  value: tuning.lineHeight,
+                  min: minLineHeightScale,
+                  max: maxLineHeightScale,
+                  onStep: (steps) => settings.adjustFontTuning(
+                    category,
+                    lineHeightSteps: steps,
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -196,11 +337,15 @@ class _ScaleStepper extends StatelessWidget {
     required this.label,
     required this.value,
     required this.onStep,
+    this.min = minFontTuning,
+    this.max = maxFontTuning,
   });
 
   final String label;
   final double value;
   final ValueChanged<int> onStep;
+  final double min;
+  final double max;
 
   @override
   Widget build(BuildContext context) {
@@ -210,10 +355,8 @@ class _ScaleStepper extends StatelessWidget {
       children: [
         _StepButton(
           label: '−',
-          semanticsLabel: '减小$label字号',
-          onPressed: value > minFontTuning + 0.001
-              ? () => onStep(-1)
-              : null,
+          semanticsLabel: '减小$label',
+          onPressed: value > min + 0.001 ? () => onStep(-1) : null,
         ),
         SizedBox(
           width: 52,
@@ -221,15 +364,17 @@ class _ScaleStepper extends StatelessWidget {
             '${(value * 100).round()}%',
             textAlign: TextAlign.center,
             style: AppTextStyle.footnote.of(context).copyWith(
-              color: value == 1.0 ? scheme.onSurfaceVariant : scheme.primary,
+              color: (value - 1.0).abs() < 0.001
+                  ? scheme.onSurfaceVariant
+                  : scheme.primary,
               fontWeight: FontWeight.w600,
             ),
           ),
         ),
         _StepButton(
           label: '+',
-          semanticsLabel: '增大$label字号',
-          onPressed: value < maxFontTuning - 0.001 ? () => onStep(1) : null,
+          semanticsLabel: '增大$label',
+          onPressed: value < max - 0.001 ? () => onStep(1) : null,
         ),
       ],
     );
@@ -285,6 +430,74 @@ class _StepButton extends StatelessWidget {
 ///
 /// 示例文案来自 [PreviewSample]：「自定义显示 → 评论区样式」的楼层预览读的是
 /// 同一组常量，两处不会各说各话。
+Future<void> _importCustomFont(
+  BuildContext context,
+  FrostedSettings settings,
+) async {
+  try {
+    ({String path, String name})? installed;
+    if (!frostedIsDesktop) {
+      final picked = await NativeChannels.pickDocumentBytes(
+        mimeTypes: const ['font/*', 'application/x-font-ttf', 'application/octet-stream'],
+      );
+      if (picked == null || !context.mounted) return;
+      installed = await CustomFontService.installAndLoad(
+        bytes: picked.bytes,
+        originalName: picked.name,
+      );
+    } else {
+      final path = await showFrostedInputDialog(
+        context,
+        title: '输入字体文件路径',
+        hint: '例如：C:\\Fonts\\LXGWWenKai.ttf',
+        confirmText: '导入',
+      );
+      if (path == null || path.trim().isEmpty || !context.mounted) return;
+      final file = File(path.trim().replaceAll('"', ''));
+      if (!await file.exists()) {
+        if (context.mounted) {
+          showFrostedToast(context, '找不到指定的字体文件', level: BannerLevel.error);
+        }
+        return;
+      }
+      final bytes = await file.readAsBytes();
+      installed = await CustomFontService.installAndLoad(
+        bytes: bytes,
+        originalName: file.uri.pathSegments.last,
+      );
+    }
+    final oldPath = settings.customFontPath;
+    await settings.setCustomFont(path: installed.path, name: installed.name);
+    if (oldPath.isNotEmpty && oldPath != installed.path) {
+      try {
+        final f = File(oldPath);
+        if (await f.exists()) await f.delete();
+      } on Object {
+        // ignore cleanup error
+      }
+    }
+    if (context.mounted) {
+      showFrostedToast(context, '已应用字体：${installed.name}');
+    }
+  } on Object catch (e) {
+    if (context.mounted) {
+      showFrostedToast(context, cleanError(e), level: BannerLevel.error);
+    }
+  }
+}
+
+Future<void> _resetCustomFont(
+  BuildContext context,
+  FrostedSettings settings,
+) async {
+  final oldPath = settings.customFontPath;
+  await CustomFontService.clear(oldPath);
+  await settings.clearCustomFont();
+  if (context.mounted) {
+    showFrostedToast(context, '已恢复系统默认字体');
+  }
+}
+
 class _FontPreview extends StatelessWidget {
   const _FontPreview();
 

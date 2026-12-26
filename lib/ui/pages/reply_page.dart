@@ -11,10 +11,12 @@ import 'package:provider/provider.dart';
 import '../../core/emoticons.dart';
 import '../../data/draft_meta.dart';
 import '../../data/local_db.dart';
+import '../../data/models.dart';
 import '../../data/repo.dart';
 import '../../data/settings.dart';
 import '../routes.dart';
 import '../widgets/at_mention_picker.dart';
+import '../widgets/captcha_dialog.dart';
 import '../widgets/common.dart';
 import '../widgets/emoji_panel.dart';
 import '../widgets/glyphs.dart';
@@ -191,6 +193,21 @@ class _ReplyPageState extends State<ReplyPage> {
 
   void _insertEmoji(TiebaEmoticon emo) => _insertTextAtCursor(emo.insertText);
 
+  void _selectSticker(CustomStickerRecord sticker) {
+    if (_images.length >= 9) {
+      showFrostedToast(context, '最多添加 9 张图片');
+      return;
+    }
+    final file = File(sticker.filePath);
+    if (!file.existsSync()) {
+      showFrostedToast(context, '表情文件已缺失', level: BannerLevel.error);
+      return;
+    }
+    Haptics.selectionClick();
+    setState(() => _images.add(file));
+    showFrostedToast(context, '已加入待发送图片（${_images.length}/9）');
+  }
+
   Future<void> _pickAtMention() async {
     final name = await showAtMentionPicker(context);
     if (name == null || name.trim().isEmpty || !mounted) return;
@@ -249,25 +266,59 @@ class _ReplyPageState extends State<ReplyPage> {
       }
 
       if (mounted) setState(() => _statusText = '提交中...');
-      if (widget.mode == ReplyMode.newThread) {
-        await repo.createThread(
-          forumId: widget.forumId,
-          forumName: widget.forumName,
-          title: title,
-          content: buffer.toString(),
-          tbsOverride: widget.tbs,
-        );
-      } else {
-        await repo.reply(
-          forumId: widget.forumId,
-          forumName: widget.forumName,
-          threadId: widget.threadId,
-          content: buffer.toString(),
-          quotePostId: widget.quotePostId,
-          subPostId: widget.subPostId,
-          replyUid: widget.replyUid,
-          tbsOverride: widget.tbs,
-        );
+      final finalContent = buffer.toString();
+      var vcode = '';
+      var vcodeMd5 = '';
+      var vcodeType = '';
+      while (true) {
+        try {
+          if (widget.mode == ReplyMode.newThread) {
+            await repo.createThread(
+              forumId: widget.forumId,
+              forumName: widget.forumName,
+              title: title,
+              content: finalContent,
+              tbsOverride: widget.tbs,
+              vcode: vcode,
+              vcodeMd5: vcodeMd5,
+              vcodeType: vcodeType,
+            );
+          } else {
+            await repo.reply(
+              forumId: widget.forumId,
+              forumName: widget.forumName,
+              threadId: widget.threadId,
+              content: finalContent,
+              quotePostId: widget.quotePostId,
+              subPostId: widget.subPostId,
+              replyUid: widget.replyUid,
+              tbsOverride: widget.tbs,
+              vcode: vcode,
+              vcodeMd5: vcodeMd5,
+              vcodeType: vcodeType,
+            );
+          }
+          break;
+        } on TiebaCaptchaRequiredException catch (captcha) {
+          if (!mounted) return;
+          final input = await showCaptchaDialog(
+            context,
+            challenge: captcha.challenge,
+          );
+          if (input == null || input.trim().isEmpty || !mounted) {
+            if (mounted) {
+              setState(() {
+                _submitting = false;
+                _statusText = '';
+              });
+            }
+            return;
+          }
+          vcode = input.trim();
+          vcodeMd5 = captcha.challenge.vcodeMd5;
+          vcodeType = captcha.challenge.vcodeType;
+          setState(() => _statusText = '验证并重试提交...');
+        }
       }
 
       if (!mounted) return;
@@ -316,6 +367,7 @@ class _ReplyPageState extends State<ReplyPage> {
         mainAxisSize: MainAxisSize.min,
         children: [
           FrostedBlurBar(
+            isBottomBar: true,
             child: Padding(
               padding: EdgeInsets.fromLTRB(
                 10,
@@ -408,6 +460,7 @@ class _ReplyPageState extends State<ReplyPage> {
                     height: 220,
                     bottomPadding: bottom,
                     onSelect: _insertEmoji,
+                    onSelectSticker: _selectSticker,
                   )
                 : const SizedBox(width: double.infinity),
           ),

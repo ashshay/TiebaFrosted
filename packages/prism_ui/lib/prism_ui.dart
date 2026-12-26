@@ -50,6 +50,7 @@ export 'liquid_glass.dart';
 export 'list.dart';
 export 'list_row.dart';
 export 'loading.dart';
+export 'm3_glass.dart';
 export 'measure.dart';
 export 'metrics.dart';
 export 'models.dart';

@@ -320,7 +320,10 @@ void main() {
       160,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.ensureVisible(find.text('顶栏毛玻璃模糊'));
+    await Scrollable.ensureVisible(
+      tester.element(find.text('顶栏毛玻璃模糊')),
+      alignment: 0.5,
+    );
     await tester.pumpAndSettle();
     final beforeBlur = settings.blurEffects;
     await tester.tap(find.text('顶栏毛玻璃模糊'));
@@ -350,7 +353,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(fontRow);
     await tester.pumpAndSettle();
-    expect(find.byType(Slider), findsOneWidget);
+    expect(find.byType(Slider), findsNWidgets(2)); // 全局字号 + 全局阅读行距
     expect(find.byType(SettingsFontPage), findsOneWidget);
   });
 

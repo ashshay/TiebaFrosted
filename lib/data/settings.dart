@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -38,7 +40,23 @@ List<int> normalizeAccentPalette(Iterable<int> colors) {
 /// 液态玻璃档位（关 / 标准 / 超高）。
 enum LiquidGlassLevel { off, standard, ultra }
 
-/// 评论区「行距与留白」的松紧范围：1.0 是默认那套间距。
+/// 信息流卡片预览图尺寸档位（#42）。
+enum FeedImageSize {
+  compact('紧凑'),
+  standard('标准'),
+  large('大图');
+
+  const FeedImageSize(this.label);
+
+  final String label;
+
+  static FeedImageSize fromIndex(int? index) {
+    if (index == null || index < 0 || index >= values.length) return standard;
+    return values[index];
+  }
+}
+
+/// 评论区「楼层间距与留白」的松紧范围：1.0 是默认那套间距。
 const double minCommentSpacing = 0.7;
 const double maxCommentSpacing = 1.6;
 
@@ -207,6 +225,24 @@ class FrostedSettings extends ChangeNotifier {
   /// Material 3 Expressive 独立配色方案（默认 `expressive`），不污染老键 `color_style`。
   ColorStyle m3ColorStyle = ColorStyle.expressive;
 
+  /// Material 3 色调毛玻璃强度档位（默认 `subtle` 轻雾通透），不污染 Prism 键。
+  M3GlassMode m3GlassMode = M3GlassMode.subtle;
+
+  /// Material 3 毛玻璃不透明度基准（0.45 ~ 1.00，默认 0.78）。
+  double m3GlassOpacity = M3GlassConfig.defaultOpacity;
+
+  /// Material 3 毛玻璃模糊半径系数（0.0 ~ 1.5，默认 1.0）。
+  double m3GlassBlur = M3GlassConfig.defaultBlurScale;
+
+  /// Material 3 底栏形态（默认 76dp 贴底毛玻璃，可选 64dp 悬浮毛玻璃胶囊）。
+  M3DockLayout m3DockLayout = M3DockLayout.fixed;
+
+  M3GlassConfig get m3GlassConfig => M3GlassConfig(
+    mode: m3GlassMode,
+    opacity: m3GlassOpacity,
+    blurScale: m3GlassBlur,
+  );
+
   int darkMode = 0; // 0 跟随系统 / 1 浅色 / 2 深色
   int accentColor = 0; // 0 跟随壁纸 Monet / ARGB / -1 色相循环
   ColorStyle colorStyle = ColorStyle.soft; // vivid / tinted / soft / monochrome
@@ -264,8 +300,24 @@ class FrostedSettings extends ChangeNotifier {
   /// 分类排版微调（标题 / 楼主名 / 正文 / 回复 / 楼中楼），与 [fontScale] 相乘生效。
   Map<FontCategory, FontTuning> fontTuning = defaultFontTuning;
 
+  /// 全局阅读行距倍率（0.85～1.50，1.0 为默认），与分类行距微调相乘生效。
+  double lineHeightScale = 1.0;
+
+  /// 信息流预览图大小档位（紧凑 / 标准 / 大图）。
+  FeedImageSize feedImageSize = FeedImageSize.standard;
+
   // 浏览与交互习惯
   bool loadOriginImage = false;
+
+  /// 图片上传水印类型：0=无水印 / 1=用户名 / 2=贴吧名。
+  int picWatermarkType = 0;
+
+  /// 自定义阅读字体本地路径与显示名称（空串 = 系统默认）。
+  String customFontPath = '';
+  String customFontName = '';
+  bool incognitoMode = false;
+  bool dimReadThreads = true;
+  bool hideIpAddress = false;
   bool showBothUsernameAndNickname = false;
   bool showThreadAbstract = true;
   bool showSingleLineTitle = false;
@@ -359,6 +411,11 @@ class FrostedSettings extends ChangeNotifier {
   // 屏蔽总开关
   bool enableBlock = true;
   bool blockVideoThread = false;
+  int minPostLevel = 0; // 0 = 不过滤，1..15 = 过滤低于此等级的回复（保留楼主/1楼/白名单/未知等级）
+  bool blockPollThread = false;
+  bool blockGoodsThread = false;
+  bool blockScoreThread = false;
+  bool blockLotteryThread = false;
 
   // 自动签到
   bool autoSign = false;
@@ -367,6 +424,12 @@ class FrostedSettings extends ChangeNotifier {
   bool okSignUseOfficial = true;
   String autoSignLastDate = '';
   String autoSignLastSummary = '';
+  List<Map<String, Object?>> okSignLastFailed = const [];
+
+  // 效率工具与智能识别
+  bool storeDefaultSeeLz = false;
+  bool clipboardQuickJump = true;
+  bool smartTextLinks = true;
 
   // 通知：回复 / 点赞 / @提到 的提醒开关、系统通知栏、前台横幅与自动检查频率
   bool notifyReplies = true;
@@ -377,7 +440,7 @@ class FrostedSettings extends ChangeNotifier {
   NotifyInterval notifyInterval = NotifyInterval.fifteen;
 
   // 自定义与杂项
-  int defaultSortType = 0; // 0 按回复时间 / 1 按发帖时间
+  int defaultSortType = 0; // 0 按回复时间 / 1 按发帖时间 / 2 吧内热门
   String feedAnchor = '';
   bool useHttps = true;
 
@@ -474,6 +537,14 @@ class FrostedSettings extends ChangeNotifier {
             m3StyleIdx >= ColorStyle.values.length
         ? ColorStyle.expressive
         : ColorStyle.values[m3StyleIdx];
+    m3GlassMode = M3GlassMode.fromIndex(_readIntOrNull('m3_glass_mode'));
+    m3GlassOpacity = normalizeM3GlassOpacity(
+      _readDouble('m3_glass_opacity', M3GlassConfig.defaultOpacity),
+    );
+    m3GlassBlur = normalizeM3GlassBlur(
+      _readDouble('m3_glass_blur', M3GlassConfig.defaultBlurScale),
+    );
+    m3DockLayout = M3DockLayout.fromIndex(_readIntOrNull('m3_dock_layout'));
 
     darkMode = _readInt('dark_mode', 0).clamp(0, 2);
     accentColor = _readInt('accent_color', 0);
@@ -522,11 +593,19 @@ class FrostedSettings extends ChangeNotifier {
     blurEffects = _readBool('blur_effects', true);
     fontScale = _readDouble('font_scale', 1.0).clamp(0.85, 1.3);
     fontTuning = decodeFontTuning(_readStringOrNull('font_tuning'));
+    lineHeightScale = stepLineHeight(_readDouble('line_height_scale', 1.0), 0);
+    feedImageSize = FeedImageSize.fromIndex(_readIntOrNull('feed_image_size'));
     final layoutIdx = _readInt('tablet_layout', TabletLayout.auto.index);
     tabletLayout =
         TabletLayout.values[layoutIdx.clamp(0, TabletLayout.values.length - 1)];
 
     loadOriginImage = _readBool('load_origin_image', false);
+    picWatermarkType = _readInt('pic_watermark_type', 0).clamp(0, 2);
+    customFontPath = _readStringOrNull('custom_font_path') ?? '';
+    customFontName = _readStringOrNull('custom_font_name') ?? '';
+    incognitoMode = _readBool('incognito_mode', false);
+    dimReadThreads = _readBool('dim_read_threads', true);
+    hideIpAddress = _readBool('hide_ip_address', false);
     showBothUsernameAndNickname =
         _readBool('show_both_username_and_nickname', false);
     showThreadAbstract = _readBool('show_thread_abstract', true);
@@ -577,6 +656,11 @@ class FrostedSettings extends ChangeNotifier {
 
     enableBlock = _readBool('enable_block', true);
     blockVideoThread = _readBool('block_video_thread', false);
+    minPostLevel = _readInt('min_post_level', 0).clamp(0, 15);
+    blockPollThread = _readBool('block_poll_thread', false);
+    blockGoodsThread = _readBool('block_goods_thread', false);
+    blockScoreThread = _readBool('block_score_thread', false);
+    blockLotteryThread = _readBool('block_lottery_thread', false);
 
     autoSign = _readBool('auto_sign', false);
     autoSignHour = _readInt('auto_sign_hour', 9).clamp(0, 23);
@@ -584,6 +668,31 @@ class FrostedSettings extends ChangeNotifier {
     okSignUseOfficial = _readBool('oksign_use_official', true);
     autoSignLastDate = _readString('auto_sign_last_date', '');
     autoSignLastSummary = _readString('auto_sign_last_summary', '');
+    final rawFailed = _readString('oksign_last_failed', '');
+    if (rawFailed.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawFailed);
+        if (decoded is List) {
+          okSignLastFailed = [
+            for (final item in decoded)
+              if (item is Map)
+                {
+                  'forumId': (item['forumId'] as num?)?.toInt() ?? 0,
+                  'forumName': (item['forumName'] ?? '').toString(),
+                  'levelId': (item['levelId'] as num?)?.toInt() ?? 0,
+                },
+          ];
+        }
+      } on Object {
+        okSignLastFailed = const [];
+      }
+    } else {
+      okSignLastFailed = const [];
+    }
+
+    storeDefaultSeeLz = _readBool('store_default_see_lz', false);
+    clipboardQuickJump = _readBool('clipboard_quick_jump', true);
+    smartTextLinks = _readBool('smart_text_links', true);
 
     notifyReplies = _readBool('notify_replies', true);
     notifyLikes = _readBool('notify_likes', true);
@@ -594,7 +703,7 @@ class FrostedSettings extends ChangeNotifier {
       _readIntOrNull('notify_interval'),
     );
 
-    defaultSortType = _readInt('default_sort_type', 0).clamp(0, 1);
+    defaultSortType = _readInt('default_sort_type', 0).clamp(0, 2);
     feedAnchor = _readString('feed_anchor', '');
     useHttps = _readBool('use_https', true);
   }
@@ -655,6 +764,53 @@ class FrostedSettings extends ChangeNotifier {
     m3ColorStyle = value;
     notifyListeners();
     await _prefs.setInt('m3_color_style', value.index);
+  }
+
+  Future<void> setM3GlassMode(M3GlassMode value) async {
+    if (m3GlassMode == value) return;
+    m3GlassMode = value;
+    notifyListeners();
+    await _prefs.setInt('m3_glass_mode', value.indexValue);
+  }
+
+  Future<void> setM3GlassOpacity(double value) async {
+    final next = normalizeM3GlassOpacity(value);
+    if ((m3GlassOpacity - next).abs() < 0.001) return;
+    m3GlassOpacity = next;
+    notifyListeners();
+    await _prefs.setDouble('m3_glass_opacity', next);
+  }
+
+  Future<void> setM3GlassBlur(double value) async {
+    final next = normalizeM3GlassBlur(value);
+    if ((m3GlassBlur - next).abs() < 0.001) return;
+    m3GlassBlur = next;
+    notifyListeners();
+    await _prefs.setDouble('m3_glass_blur', next);
+  }
+
+  Future<void> applyM3GlassPreset(M3GlassPreset preset) async {
+    final changed =
+        m3GlassMode != preset.mode ||
+        (m3GlassOpacity - preset.opacity).abs() >= 0.001 ||
+        (m3GlassBlur - preset.blurScale).abs() >= 0.001;
+    if (!changed) return;
+    m3GlassMode = preset.mode;
+    m3GlassOpacity = preset.opacity;
+    m3GlassBlur = preset.blurScale;
+    notifyListeners();
+    await Future.wait([
+      _prefs.setInt('m3_glass_mode', preset.mode.indexValue),
+      _prefs.setDouble('m3_glass_opacity', preset.opacity),
+      _prefs.setDouble('m3_glass_blur', preset.blurScale),
+    ]);
+  }
+
+  Future<void> setM3DockLayout(M3DockLayout value) async {
+    if (m3DockLayout == value) return;
+    m3DockLayout = value;
+    notifyListeners();
+    await _prefs.setInt('m3_dock_layout', value.indexValue);
   }
 
   Future<void> setDarkMode(int value) async {
@@ -884,6 +1040,7 @@ class FrostedSettings extends ChangeNotifier {
     FontCategory category, {
     int scaleSteps = 0,
     FontWeightChoice? weight,
+    int lineHeightSteps = 0,
   }) {
     final current = tuningOf(category);
     return setFontTuning(
@@ -891,6 +1048,9 @@ class FrostedSettings extends ChangeNotifier {
       current.copyWith(
         scale: stepFontTuning(current.scale, scaleSteps),
         weight: weight,
+        lineHeight: lineHeightSteps == 0
+            ? current.lineHeight
+            : stepLineHeight(current.lineHeight, lineHeightSteps),
       ),
     );
   }
@@ -902,11 +1062,75 @@ class FrostedSettings extends ChangeNotifier {
     await _prefs.remove('font_tuning');
   }
 
+  Future<void> setLineHeightScale(double value) async {
+    final next = stepLineHeight(value, 0);
+    if ((lineHeightScale - next).abs() < 0.001) return;
+    lineHeightScale = next;
+    notifyListeners();
+    await _prefs.setDouble('line_height_scale', next);
+  }
+
+  Future<void> setFeedImageSize(FeedImageSize value) async {
+    if (feedImageSize == value) return;
+    feedImageSize = value;
+    notifyListeners();
+    await _prefs.setInt('feed_image_size', value.index);
+  }
+
+  Future<void> setIncognitoMode(bool value) async {
+    if (incognitoMode == value) return;
+    incognitoMode = value;
+    notifyListeners();
+    await _prefs.setBool('incognito_mode', value);
+  }
+
+  Future<void> setDimReadThreads(bool value) async {
+    if (dimReadThreads == value) return;
+    dimReadThreads = value;
+    notifyListeners();
+    await _prefs.setBool('dim_read_threads', value);
+  }
+
+  Future<void> setHideIpAddress(bool value) async {
+    if (hideIpAddress == value) return;
+    hideIpAddress = value;
+    notifyListeners();
+    await _prefs.setBool('hide_ip_address', value);
+  }
+
   Future<void> setLoadOriginImage(bool value) async {
     if (loadOriginImage == value) return;
     loadOriginImage = value;
     notifyListeners();
     await _prefs.setBool('load_origin_image', value);
+  }
+
+  Future<void> setPicWatermarkType(int value) async {
+    final next = value.clamp(0, 2);
+    if (picWatermarkType == next) return;
+    picWatermarkType = next;
+    notifyListeners();
+    await _prefs.setInt('pic_watermark_type', picWatermarkType);
+  }
+
+  Future<void> setCustomFont({
+    required String path,
+    required String name,
+  }) async {
+    customFontPath = path.trim();
+    customFontName = name.trim();
+    notifyListeners();
+    await _prefs.setString('custom_font_path', customFontPath);
+    await _prefs.setString('custom_font_name', customFontName);
+  }
+
+  Future<void> clearCustomFont() async {
+    if (customFontPath.isEmpty && customFontName.isEmpty) return;
+    customFontPath = '';
+    customFontName = '';
+    notifyListeners();
+    await _prefs.remove('custom_font_path');
+    await _prefs.remove('custom_font_name');
   }
 
   Future<void> setShowBothUsernameAndNickname(bool value) async {
@@ -1177,6 +1401,42 @@ class FrostedSettings extends ChangeNotifier {
     await _prefs.setBool('block_video_thread', value);
   }
 
+  Future<void> setMinPostLevel(int value) async {
+    final next = value.clamp(0, 15);
+    if (minPostLevel == next) return;
+    minPostLevel = next;
+    notifyListeners();
+    await _prefs.setInt('min_post_level', next);
+  }
+
+  Future<void> setBlockPollThread(bool value) async {
+    if (blockPollThread == value) return;
+    blockPollThread = value;
+    notifyListeners();
+    await _prefs.setBool('block_poll_thread', value);
+  }
+
+  Future<void> setBlockGoodsThread(bool value) async {
+    if (blockGoodsThread == value) return;
+    blockGoodsThread = value;
+    notifyListeners();
+    await _prefs.setBool('block_goods_thread', value);
+  }
+
+  Future<void> setBlockScoreThread(bool value) async {
+    if (blockScoreThread == value) return;
+    blockScoreThread = value;
+    notifyListeners();
+    await _prefs.setBool('block_score_thread', value);
+  }
+
+  Future<void> setBlockLotteryThread(bool value) async {
+    if (blockLotteryThread == value) return;
+    blockLotteryThread = value;
+    notifyListeners();
+    await _prefs.setBool('block_lottery_thread', value);
+  }
+
   Future<void> setAutoSign(bool value) async {
     if (autoSign == value) return;
     autoSign = value;
@@ -1197,6 +1457,37 @@ class FrostedSettings extends ChangeNotifier {
     okSignUseOfficial = value;
     notifyListeners();
     await _prefs.setBool('oksign_use_official', value);
+  }
+
+  Future<void> setOkSignLastFailed(List<Map<String, Object?>> forums) async {
+    okSignLastFailed = List.unmodifiable(forums);
+    notifyListeners();
+    if (forums.isEmpty) {
+      await _prefs.remove('oksign_last_failed');
+    } else {
+      await _prefs.setString('oksign_last_failed', jsonEncode(forums));
+    }
+  }
+
+  Future<void> setStoreDefaultSeeLz(bool value) async {
+    if (storeDefaultSeeLz == value) return;
+    storeDefaultSeeLz = value;
+    notifyListeners();
+    await _prefs.setBool('store_default_see_lz', value);
+  }
+
+  Future<void> setClipboardQuickJump(bool value) async {
+    if (clipboardQuickJump == value) return;
+    clipboardQuickJump = value;
+    notifyListeners();
+    await _prefs.setBool('clipboard_quick_jump', value);
+  }
+
+  Future<void> setSmartTextLinks(bool value) async {
+    if (smartTextLinks == value) return;
+    smartTextLinks = value;
+    notifyListeners();
+    await _prefs.setBool('smart_text_links', value);
   }
 
   /// 记录最近一次自动签到的日期（`YYYY-MM-DD`）与结果摘要，用于每日去重与设置页展示。
@@ -1261,7 +1552,7 @@ class FrostedSettings extends ChangeNotifier {
   }
 
   Future<void> setDefaultSortType(int value) async {
-    final next = value.clamp(0, 1);
+    final next = value.clamp(0, 2);
     if (defaultSortType == next) return;
     defaultSortType = next;
     notifyListeners();

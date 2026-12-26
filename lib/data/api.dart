@@ -1303,12 +1303,13 @@ class TiebaApi {
     );
   }
 
-  /// 点赞 / 取消点赞（`objType`: 3=主题, 1=楼层, 2=楼中楼; `opType`: 0=赞, 1=取消）。
+  /// 点赞 / 点踩 / 取消表态（`objType`: 3=主题, 1=楼层, 2=楼中楼; `opType`: 0=表态, 1=取消; `agreeType`: 2=赞, 5=踩）。
   Future<void> opAgree({
     required int threadId,
     int postId = 0,
     int opType = 0,
     int objType = 3,
+    int agreeType = 2,
   }) async {
     final cred = credentialProvider();
     await _postMiniJson(
@@ -1318,7 +1319,7 @@ class TiebaApi {
         'post_id': '$postId',
         'op_type': '$opType',
         'obj_type': '$objType',
-        'agree_type': '2',
+        'agree_type': '$agreeType',
         'cuid_gid': '',
         if (cred.tbs.isNotEmpty) 'tbs': cred.tbs,
         if (cred.stoken.isNotEmpty) 'stoken': cred.stoken,
@@ -1679,6 +1680,9 @@ class TiebaApi {
     int? subPostId,
     int? replyUid,
     String? tbsOverride,
+    String vcode = '',
+    String vcodeMd5 = '',
+    String vcodeType = '',
   }) async {
     final cred = credentialProvider();
     final tbs = (tbsOverride != null && tbsOverride.isNotEmpty)
@@ -1698,6 +1702,9 @@ class TiebaApi {
       quotePostId: quotePostId,
       subPostId: subPostId,
       replyUid: replyUid,
+      vcode: vcode,
+      vcodeMd5: vcodeMd5,
+      vcodeType: vcodeType,
     );
     final respBytes = await _postProto(
       path: '/c/c/post/add?cmd=309731&format=protobuf',
@@ -1706,7 +1713,10 @@ class TiebaApi {
       signed: true,
       isPost: true,
     );
-    TiebaProtoCodec.unwrapResponse(respBytes);
+    final challenge = TiebaProtoCodec.parseAddResponseForCaptcha(respBytes);
+    if (challenge != null) {
+      throw TiebaCaptchaRequiredException(challenge);
+    }
   }
 
   /// 发新帖（Protobuf V12_POST `thread/add?cmd=309730`）。
@@ -1717,6 +1727,9 @@ class TiebaApi {
     required String content,
     String nameShow = '',
     String? tbsOverride,
+    String vcode = '',
+    String vcodeMd5 = '',
+    String vcodeType = '',
   }) async {
     final cred = credentialProvider();
     final tbs = (tbsOverride != null && tbsOverride.isNotEmpty)
@@ -1733,6 +1746,9 @@ class TiebaApi {
       stoken: cred.stoken,
       zid: cred.zid,
       nameShow: nameShow,
+      vcode: vcode,
+      vcodeMd5: vcodeMd5,
+      vcodeType: vcodeType,
     );
     final respBytes = await _postProto(
       path: '/c/c/thread/add?cmd=309730&format=protobuf',
@@ -1741,7 +1757,10 @@ class TiebaApi {
       signed: true,
       isPost: true,
     );
-    TiebaProtoCodec.unwrapResponse(respBytes);
+    final challenge = TiebaProtoCodec.parseAddResponseForCaptcha(respBytes);
+    if (challenge != null) {
+      throw TiebaCaptchaRequiredException(challenge);
+    }
   }
 
   /// 投票（Protobuf V12_POST `post/addPollPost?cmd=309006`）。
@@ -1814,6 +1833,73 @@ class TiebaApi {
     });
   }
 
+  /// 吧务封禁用户（`/c/c/bawu/commitprison`）。
+  Future<void> commitPrison({
+    required int forumId,
+    required String forumName,
+    required int days,
+    required String reason,
+    int threadId = 0,
+    int postId = 0,
+    int userId = 0,
+    String userName = '',
+    String portrait = '',
+    String? tbsOverride,
+  }) async {
+    final cred = credentialProvider();
+    await _postOfficialJson('/c/c/bawu/commitprison', {
+      'fid': '$forumId',
+      'word': forumName,
+      'day': '$days',
+      'reason': reason,
+      'ntn': 'banid',
+      'tbs': tbsOverride ?? cred.tbs,
+      if (threadId > 0) 'z': '$threadId',
+      if (postId > 0) 'post_id': '$postId',
+      if (userId > 0) 'user_id': '$userId',
+      if (userName.isNotEmpty) 'un': userName,
+      if (portrait.isNotEmpty) 'portrait': portrait,
+    });
+  }
+
+  /// 吧务加精 / 取消加精（`/c/c/bawu/commitgood`）。
+  Future<void> commitGood({
+    required int forumId,
+    required String forumName,
+    required int threadId,
+    required bool isGood,
+    int classifyId = 0,
+    String? tbsOverride,
+  }) async {
+    final cred = credentialProvider();
+    await _postOfficialJson('/c/c/bawu/commitgood', {
+      'fid': '$forumId',
+      'word': forumName,
+      'z': '$threadId',
+      'cid': '$classifyId',
+      'ntn': isGood ? 'good' : 'ungood',
+      'tbs': tbsOverride ?? cred.tbs,
+    });
+  }
+
+  /// 吧务置顶 / 取消置顶（`/c/c/bawu/committop`）。
+  Future<void> commitTop({
+    required int forumId,
+    required String forumName,
+    required int threadId,
+    required bool isTop,
+    String? tbsOverride,
+  }) async {
+    final cred = credentialProvider();
+    await _postOfficialJson('/c/c/bawu/committop', {
+      'fid': '$forumId',
+      'word': forumName,
+      'z': '$threadId',
+      'ntn': isTop ? 'set' : 'cancel',
+      'tbs': tbsOverride ?? cred.tbs,
+    });
+  }
+
   /// 推荐流负反馈（「不感兴趣」：`/c/c/excellent/submitDislike`，与 TiebaLite 同接口）。
   Future<void> submitDislike({
     required int threadId,
@@ -1868,6 +1954,7 @@ class TiebaApi {
     int width = 1080,
     int height = 1080,
     bool saveOrigin = false,
+    int waterType = 0,
     void Function(double progress)? onProgress,
   }) async {
     final cred = credentialProvider();
@@ -1914,7 +2001,7 @@ class TiebaApi {
         'width': '$width',
         'isFinish': isFinish ? '1' : '0',
         'is_bjh': '0',
-        'pic_water_type': '0',
+        'pic_water_type': '${waterType.clamp(0, 2)}',
         'resourceId': '$fileMd5$chunkSize',
         'saveOrigin': saveOrigin ? '1' : '0',
         'size': '${allBytes.length}',

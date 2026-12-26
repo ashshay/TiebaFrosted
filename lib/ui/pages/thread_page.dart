@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
@@ -8,12 +9,18 @@ import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/html_text.dart';
+import '../../core/platform.dart';
+import '../../core/thread_markdown.dart';
+import '../../data/image_cache.dart';
 import '../../data/local_db.dart';
 import '../../data/models.dart';
+import '../../data/native_channels.dart';
+import '../../data/offline_service.dart';
 import '../../data/repo.dart';
 import '../../data/settings.dart';
 import '../../data/store.dart';
 import '../chrome.dart';
+import '../nav.dart';
 import '../routes.dart';
 import '../share.dart';
 import '../theme.dart';
@@ -27,6 +34,7 @@ import '../widgets/refresh.dart';
 import '../widgets/remote_image.dart';
 import '../widgets/segmented_capsule.dart';
 import '../widgets/skeleton.dart';
+import 'share_card_page.dart';
 
 /// 按指定作者 UID 与关键词筛选已加载楼层（匹配标题、正文、作者名及楼中楼预览）。
 List<TiebaPost> filterThreadPosts(
@@ -73,6 +81,7 @@ class ThreadPage extends StatefulWidget {
     this.initialSubPostId,
     this.initialTitle = '',
     this.fromStore = false,
+    this.initialSeeLz = false,
     this.focusReplies = false,
   });
 
@@ -86,6 +95,7 @@ class ThreadPage extends StatefulWidget {
   final int? initialSubPostId;
   final String initialTitle;
   final bool fromStore;
+  final bool initialSeeLz;
 
   /// 首屏加载完直接滚到回复区（信息流点「评论」进来时用）。
   final bool focusReplies;
@@ -101,6 +111,7 @@ class _ThreadPageState extends State<ThreadPage> {
 
   TiebaThread _thread = const TiebaThread(id: 0);
   TiebaForum _forum = const TiebaForum();
+  TiebaUser? _currentUser;
 
   /// 本页自己的顶栏/底栏收起状态。
   ///
@@ -143,6 +154,7 @@ class _ThreadPageState extends State<ThreadPage> {
   bool _progressBannerDismissed = false;
   Timer? _progressSaveTimer;
   LocalDb? _db;
+  FrostedSettings? _settings;
 
   /// 帖内按人筛选与关键词查找（作用于已加载楼层，支持随时一键加载更多页）。
   int? _filterAuthorId;
@@ -163,6 +175,7 @@ class _ThreadPageState extends State<ThreadPage> {
   @override
   void initState() {
     super.initState();
+    _seeLz = widget.initialSeeLz;
     _thread = TiebaThread(
       id: widget.threadId,
       threadId: widget.threadId,
@@ -174,6 +187,11 @@ class _ThreadPageState extends State<ThreadPage> {
     _scroll.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      try {
+        _settings = context.read<FrostedSettings>();
+      } on Object {
+        _settings = null;
+      }
       try {
         _db = context.read<LocalDb>();
       } on Object {
@@ -266,6 +284,7 @@ class _ThreadPageState extends State<ThreadPage> {
       setState(() {
         if (res.thread.effectiveId > 0) _thread = res.thread;
         if (res.forum.name.isNotEmpty) _forum = res.forum;
+        if (res.currentUser != null) _currentUser = res.currentUser;
         if (res.tbs.isNotEmpty) _tbs = res.tbs;
         // 刷新时主楼内容可能已经改了，能拿到新的就换新的。
         var first = res.firstFloorPost;
@@ -416,6 +435,7 @@ class _ThreadPageState extends State<ThreadPage> {
   void _saveReadingProgressNow() {
     final db = _db;
     if (db == null || _sortType != 0 || _seeLz || _posts.isEmpty) return;
+    if (_settings?.incognitoMode ?? false) return;
     final last = _posts.last;
     if (last.floor < 5 && _currentPage <= 1) return;
     // 估算当前滚动位置对应的楼层：按已加载列表比例折算，不触发额外布局量测。
@@ -653,6 +673,7 @@ class _ThreadPageState extends State<ThreadPage> {
       setState(() {
         if (res.thread.effectiveId > 0) _thread = res.thread;
         if (res.forum.name.isNotEmpty) _forum = res.forum;
+        if (res.currentUser != null) _currentUser = res.currentUser;
         _pageInfo = res.page;
         if (res.tbs.isNotEmpty) _tbs = res.tbs;
         if (res.firstFloorPost != null) _firstFloor = res.firstFloorPost;
@@ -695,6 +716,27 @@ class _ThreadPageState extends State<ThreadPage> {
       }
     } on Object catch (e) {
       if (!mounted) return;
+      if (reset && _firstFloor == null && _posts.isEmpty && _db != null) {
+        final cached = await OfflineThreadService.loadOfflineThread(
+          _db!,
+          widget.threadId,
+        );
+        if (cached != null && mounted) {
+          setState(() {
+            _thread = cached.thread;
+            _forum = cached.forum;
+            _firstFloor = cached.firstFloorPost;
+            _posts = cached.posts;
+            _pageInfo = cached.page;
+            _error = null;
+            _loading = false;
+            _loadingMore = false;
+          });
+          showFrostedToast(context, '网络不可用，已加载本地离线缓存');
+          return;
+        }
+      }
+      if (!mounted) return;
       setState(() {
         _error = cleanError(e);
         if (!reset) _loadMoreError = _error;
@@ -711,11 +753,14 @@ class _ThreadPageState extends State<ThreadPage> {
 
   int get _myUid => int.tryParse(context.read<FrostedStore>().uid) ?? 0;
 
-  /// 我在本帖所在的吧是不是吧务。只有我自己的楼层带上吧务标时才认，
-  /// 没在吧里发过言就看不出来，那种情况只给「举报」，删帖走吧务后台。
+  /// 我在本帖所在的吧是不是吧务：优先读 `PbPageResponseData.user`（tag 1），
+  /// 再退回吧主列表 `managerIds` 和自己发过言的楼层标记。
   bool get _iAmBawu {
     final uid = _myUid;
-    return uid > 0 && _posts.any((p) => p.authorId == uid && p.author.isBawu);
+    if (_currentUser?.isBawu == true) return true;
+    if (uid <= 0) return false;
+    if (_forum.managerIds.contains(uid)) return true;
+    return _posts.any((p) => p.authorId == uid && p.author.isBawu);
   }
 
   bool get _threadMine => _myUid > 0 && _lzUserId == _myUid;
@@ -825,6 +870,125 @@ class _ThreadPageState extends State<ThreadPage> {
     }
   }
 
+  Future<void> _toggleGoodThread() async {
+    final target = !_thread.isGood;
+    try {
+      await context.read<TiebaRepo>().commitGood(
+        forumId: _effectiveForumId,
+        forumName: _effectiveForumName,
+        threadId: widget.threadId,
+        isGood: target,
+        tbsOverride: _tbsOverride,
+      );
+      if (!mounted) return;
+      setState(() => _thread = _thread.copyWith(isGood: target));
+      showFrostedToast(context, target ? '已加精' : '已取消加精');
+    } on Object catch (e) {
+      if (mounted) {
+        showFrostedToast(context, cleanError(e), level: BannerLevel.error);
+      }
+    }
+  }
+
+  Future<void> _toggleTopThread() async {
+    final target = !_thread.isTop;
+    try {
+      await context.read<TiebaRepo>().commitTop(
+        forumId: _effectiveForumId,
+        forumName: _effectiveForumName,
+        threadId: widget.threadId,
+        isTop: target,
+        tbsOverride: _tbsOverride,
+      );
+      if (!mounted) return;
+      setState(() => _thread = _thread.copyWith(isTop: target));
+      showFrostedToast(context, target ? '已置顶' : '已取消置顶');
+    } on Object catch (e) {
+      if (mounted) {
+        showFrostedToast(context, cleanError(e), level: BannerLevel.error);
+      }
+    }
+  }
+
+  Future<void> _banUser(
+    TiebaUser target, {
+    int postId = 0,
+    bool deleteAfter = false,
+    TiebaPost? post,
+  }) async {
+    final days = await showFrostedChoices<int>(
+      context,
+      title: deleteAfter
+          ? '删帖并封禁 ${target.displayName}'
+          : '封禁 ${target.displayName}',
+      choices: const [
+        FrostedChoice(value: 1, label: '封禁 1 天'),
+        FrostedChoice(value: 3, label: '封禁 3 天'),
+        FrostedChoice(value: 10, label: '封禁 10 天'),
+      ],
+    );
+    if (days == null || !mounted) return;
+    final reason = await showFrostedInputDialog(
+      context,
+      title: '封禁理由',
+      hint: '例如：违规广告 / 人身攻击（可留空）',
+      confirmText: deleteAfter ? '删帖并封禁' : '确认封禁',
+    );
+    if (reason == null || !mounted) return;
+    try {
+      final repo = context.read<TiebaRepo>();
+      if (deleteAfter && post != null) {
+        if (post.floor == 1) {
+          await repo.deleteThread(
+            forumId: _effectiveForumId,
+            forumName: _effectiveForumName,
+            threadId: widget.threadId,
+            mine: false,
+            tbsOverride: _tbsOverride,
+          );
+        } else {
+          await repo.deletePost(
+            forumId: _effectiveForumId,
+            forumName: _effectiveForumName,
+            threadId: widget.threadId,
+            postId: post.id,
+            mine: false,
+            tbsOverride: _tbsOverride,
+          );
+        }
+      }
+      await repo.commitPrison(
+        forumId: _effectiveForumId,
+        forumName: _effectiveForumName,
+        days: days,
+        reason: reason.trim(),
+        threadId: widget.threadId,
+        postId: postId,
+        userId: target.id,
+        userName: target.name,
+        portrait: target.portrait,
+        tbsOverride: _tbsOverride,
+      );
+      if (!mounted) return;
+      if (deleteAfter && post != null) {
+        if (post.floor == 1) {
+          showFrostedToast(context, '已删帖并封禁 $days 天');
+          Navigator.of(context).maybePop();
+          return;
+        }
+        setState(() => _posts.removeWhere((p) => p.id == post.id));
+      }
+      showFrostedToast(
+        context,
+        deleteAfter ? '已删楼并封禁 $days 天' : '已封禁 ${target.displayName} $days 天',
+      );
+    } on Object catch (e) {
+      if (mounted) {
+        showFrostedToast(context, cleanError(e), level: BannerLevel.error);
+      }
+    }
+  }
+
   /// 吧头像优先取帖内拉到的 `TiebaForum`，其次用上一页带过来的，最后退回帖子自带的
   /// `forumAvatar`；全空时胶囊显示占位块。
   String get _effectiveForumAvatar {
@@ -878,6 +1042,7 @@ class _ThreadPageState extends State<ThreadPage> {
         postId: post.id,
         agree: nextAgree,
         objType: isFirst ? 3 : 1,
+        agreeType: 2,
       );
     } on Object catch (e) {
       if (!mounted) return;
@@ -893,19 +1058,75 @@ class _ThreadPageState extends State<ThreadPage> {
     }
   }
 
+  Future<void> _togglePostDisagree(
+    TiebaPost post, {
+    required bool isFirst,
+  }) async {
+    if (!await ensureLoggedIn(context, reason: '登录后即可表态')) return;
+    if (!mounted) return;
+    final nextDisagree = !post.agree.isDisagreed;
+    final updated = post.copyWith(agree: post.agree.toggleDisagree());
+    setState(() {
+      if (isFirst) {
+        _firstFloor = updated;
+      } else {
+        final idx = _posts.indexWhere((p) => p.id == post.id);
+        if (idx >= 0) _posts[idx] = updated;
+      }
+    });
+    try {
+      await context.read<TiebaRepo>().opAgree(
+        threadId: widget.threadId,
+        postId: post.id,
+        agree: nextDisagree,
+        objType: isFirst ? 3 : 1,
+        agreeType: 5,
+      );
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() {
+        if (isFirst) {
+          _firstFloor = post;
+        } else {
+          final idx = _posts.indexWhere((p) => p.id == post.id);
+          if (idx >= 0) _posts[idx] = post;
+        }
+      });
+      showFrostedToast(context, cleanError(e), level: BannerLevel.error);
+    }
+  }
+
+  void _openOriginThread(TiebaOriginThread origin) {
+    final tid = origin.effectiveThreadId;
+    if (tid <= 0) return;
+    openThread(
+      context,
+      threadId: tid,
+      forumId: origin.forumId,
+      forumName: origin.forumName,
+      initialTitle: origin.displayTitle,
+    );
+  }
+
   /// 整条帖子（主楼 + 已加载楼层）的图片，按楼层顺序摊平。
   List<RichImageNode> get _threadImages =>
       imagesInPosts([?_firstFloor, ..._posts]);
 
-  /// 点任意一张图都进同一个看图页：左右滑就是按楼层顺序翻完整条帖子。
+  /// 点任意一张图都进同一个看图页：左右滑就是按楼层顺序翻完整条帖子，携带所属楼层与作者信息。
   void _openThreadImage(List<RichImageNode> images, int index) {
-    final all = _threadImages;
+    final orderedPosts = [?_firstFloor, ..._posts];
+    final all = imagesInPosts(orderedPosts);
+    final metas = imageMetasInPosts(orderedPosts);
     openImageViewer(
       context,
       images: all.isEmpty ? images : all,
+      imageMetas: all.isEmpty ? const [] : metas,
       initialIndex: threadImageIndex(all, images, index),
       hasMore: _hasMoreInDirection,
       onLoadMore: _loadMoreThreadImages,
+      onLocateFloor: (postId, floor) {
+        if (floor > 0) unawaited(_jumpToFloor(floor));
+      },
     );
   }
 
@@ -981,10 +1202,27 @@ class _ThreadPageState extends State<ThreadPage> {
         ),
         if (_effectiveForumName.isNotEmpty)
           FrostedChoice(value: 'forum', label: '进入 $_effectiveForumName吧'),
+        const FrostedChoice(value: 'offline_save', label: '离线缓存本帖'),
+        const FrostedChoice(value: 'export_md', label: '导出为 Markdown'),
+        if (_firstFloor != null)
+          const FrostedChoice(value: 'share_card', label: '生成分享长图'),
         const FrostedChoice(value: 'copy_text', label: '复制'),
         const FrostedChoice(value: 'copy', label: '复制链接'),
         const FrostedChoice(value: 'share', label: '分享帖子'),
         const FrostedChoice(value: 'report', label: '举报帖子'),
+        if (_iAmBawu) ...[
+          FrostedChoice(
+            value: 'bawu_good',
+            label: _thread.isGood ? '吧务：取消加精' : '吧务：加精本帖',
+          ),
+          FrostedChoice(
+            value: 'bawu_top',
+            label: _thread.isTop ? '吧务：取消置顶' : '吧务：置顶本帖',
+          ),
+          if (!_threadMine && _thread.author.id > 0)
+            const FrostedChoice(value: 'bawu_ban_lz', label: '吧务：封禁楼主'),
+          const FrostedChoice(value: 'bawu_web', label: '打开吧务后台网页'),
+        ],
         if (_threadMine)
           const FrostedChoice(
             value: 'delete_thread',
@@ -1039,6 +1277,12 @@ class _ThreadPageState extends State<ThreadPage> {
         });
       case 'forum':
         await openForum(context, _effectiveForumName);
+      case 'offline_save':
+        await _saveOfflineThread();
+      case 'export_md':
+        await _exportMarkdown();
+      case 'share_card':
+        await _openShareCard(_firstFloor!);
       case 'copy_text':
         await showCopyTextDialog(
           context,
@@ -1065,6 +1309,14 @@ class _ThreadPageState extends State<ThreadPage> {
           return;
         }
         await _report(postId: postId);
+      case 'bawu_good':
+        await _toggleGoodThread();
+      case 'bawu_top':
+        await _toggleTopThread();
+      case 'bawu_ban_lz':
+        await _banUser(_thread.author, postId: _firstFloor?.id ?? 0);
+      case 'bawu_web':
+        await openBawuConsole(context, _effectiveForumName);
       case 'delete_thread':
         await _deleteThread(mine: true);
       case 'delete_thread_bawu':
@@ -1109,6 +1361,7 @@ class _ThreadPageState extends State<ThreadPage> {
             subtitle: remark.isEmpty ? null : '当前备注：$remark',
           ),
         const FrostedChoice(value: 'copy_text', label: '复制'),
+        const FrostedChoice(value: 'share_card', label: '生成此楼分享卡片'),
         const FrostedChoice(value: 'copy', label: '复制楼层链接'),
         const FrostedChoice(value: 'report', label: '举报此楼'),
         if (!mine && (post.author.id > 0 || post.author.displayName.isNotEmpty))
@@ -1137,12 +1390,23 @@ class _ThreadPageState extends State<ThreadPage> {
             label: '删除这层发言',
             destructive: true,
           )
-        else if (_iAmBawu)
+        else if (_iAmBawu) ...[
+          const FrostedChoice(
+            value: 'ban_bawu',
+            label: '吧务：封禁该用户',
+            destructive: true,
+          ),
+          FrostedChoice(
+            value: 'delete_and_ban_bawu',
+            label: isOp ? '吧务：删帖并封禁' : '吧务：删楼并封禁',
+            destructive: true,
+          ),
           FrostedChoice(
             value: 'delete_bawu',
             label: isOp ? '吧务删除主题帖' : '吧务删除此楼',
             destructive: true,
           ),
+        ],
       ],
     );
     if (picked == null || !mounted) return;
@@ -1186,6 +1450,8 @@ class _ThreadPageState extends State<ThreadPage> {
       case 'copy_text':
         // 首楼的标题并进了正文首行，复制时按「标题 + 正文」拼回去。
         await _copyPost(post);
+      case 'share_card':
+        await _openShareCard(post);
       case 'copy':
         final link =
             'https://tieba.baidu.com/p/${widget.threadId}?pid=${post.id}';
@@ -1211,6 +1477,15 @@ class _ThreadPageState extends State<ThreadPage> {
         await _deletePost(post, mine: false);
       case 'delete_thread':
         await _deleteThread(mine: true);
+      case 'ban_bawu':
+        await _banUser(post.author, postId: post.id);
+      case 'delete_and_ban_bawu':
+        await _banUser(
+          post.author,
+          postId: post.id,
+          deleteAfter: true,
+          post: post,
+        );
       case 'delete_bawu':
         if (isOp) {
           await _deleteThread(mine: false);
@@ -1218,6 +1493,99 @@ class _ThreadPageState extends State<ThreadPage> {
           await _deletePost(post, mine: false);
         }
     }
+  }
+
+  Future<void> _saveOfflineThread() async {
+    final db = _db;
+    if (db == null) {
+      showFrostedToast(context, '本地数据库未就绪', level: BannerLevel.error);
+      return;
+    }
+    showFrostedToast(context, '正在缓存本帖及图片...');
+    try {
+      final repo = context.read<TiebaRepo>();
+      final res = await OfflineThreadService.saveThread(
+        db: db,
+        dio: repo.api.rawDio,
+        thread: _thread,
+        firstFloor: _firstFloor,
+        posts: _posts,
+        downloadImages: true,
+      );
+      if (mounted) {
+        showFrostedToast(
+          context,
+          '已离线缓存 ${res.postCount} 楼（图片 ${formatBytes(res.mediaBytes)}）',
+        );
+      }
+    } on Object catch (e) {
+      if (mounted) {
+        showFrostedToast(context, '缓存失败：${cleanError(e)}', level: BannerLevel.error);
+      }
+    }
+  }
+
+  Future<void> _exportMarkdown() async {
+    final scope = await showFrostedChoices<String>(
+      context,
+      title: '导出为 Markdown',
+      choices: const [
+        FrostedChoice(value: 'all', label: '导出当前已加载全部楼层'),
+        FrostedChoice(value: 'lz', label: '仅导出楼主发言'),
+      ],
+    );
+    if (scope == null || !mounted) return;
+    final md = renderThreadMarkdown(
+      thread: _thread,
+      firstFloor: _firstFloor,
+      posts: _posts,
+      onlyLz: scope == 'lz',
+      exportedAt: DateTime.now(),
+    );
+    final action = await showFrostedChoices<String>(
+      context,
+      title: '保存方式',
+      choices: [
+        const FrostedChoice(value: 'copy', label: '复制 Markdown 到剪贴板'),
+        const FrostedChoice(value: 'share', label: '系统分享'),
+        if (frostedIsAndroid)
+          const FrostedChoice(value: 'save', label: '保存为 .md 文件'),
+      ],
+    );
+    if (action == null || !mounted) return;
+    switch (action) {
+      case 'copy':
+        await Clipboard.setData(ClipboardData(text: md));
+        if (mounted) showFrostedToast(context, '已复制 Markdown 文本');
+      case 'share':
+        await shareOrCopyText(context, md, subject: _thread.displayTitle);
+      case 'save':
+        final ok = await NativeChannels.saveDocumentBytes(
+          bytes: Uint8List.fromList(utf8.encode(md)),
+          name: 'tieba_${widget.threadId}.md',
+          mimeType: 'text/markdown',
+        );
+        if (mounted) {
+          showFrostedToast(context, ok ? '已保存 Markdown 文件' : '已取消保存');
+        }
+    }
+  }
+
+  Future<void> _openShareCard(TiebaPost post) {
+    TiebaPost? topReply;
+    if (post.floor <= 1) {
+      for (final p in _posts) {
+        if (p.isTopAgreePost) {
+          topReply = p;
+          break;
+        }
+      }
+      topReply ??= _posts.where((p) => p.floor > 1).firstOrNull;
+    }
+    return pushPage(
+      context,
+      ShareCardPage(thread: _thread, post: post, topReply: topReply),
+    );
   }
 
   /// 与 TiebaLite 一致：首楼复制「标题 + 正文」，其余楼层只复制正文。
@@ -1658,7 +2026,16 @@ class _ThreadPageState extends State<ThreadPage> {
                 if (_firstFloor != null) ...[
                   PostTile(
                     key: ValueKey('post-1-${_firstFloor!.id}'),
-                    post: _firstFloor!,
+                    post: _thread.isShare
+                        ? ((_firstFloor!.originThread == null &&
+                                  _thread.originThread != null)
+                              ? _firstFloor!.copyWith(
+                                  originThread: _thread.originThread,
+                                )
+                              : _firstFloor!)
+                        : (_firstFloor!.originThread != null
+                              ? _firstFloor!.copyWith(clearOriginThread: true)
+                              : _firstFloor!),
                     lzUserId: _lzUserId,
                     isFirstFloor: true,
                     replyCount: _thread.replyNum,
@@ -1678,6 +2055,8 @@ class _ThreadPageState extends State<ThreadPage> {
                         : null,
                     onAgreeTap: () =>
                         _togglePostAgree(_firstFloor!, isFirst: true),
+                    onDisagreeTap: () =>
+                        _togglePostDisagree(_firstFloor!, isFirst: true),
                     onReplyTap: replyEnabled ? () => _openReplyEditor() : null,
                     // 主楼也走同一套楼层菜单，否则「复制 / 举报」只有楼层能用。
                     onCopyTap: () => _copyPost(_firstFloor!),
@@ -1688,6 +2067,7 @@ class _ThreadPageState extends State<ThreadPage> {
                     onImageTap: _openThreadImage,
                     onVideoTap: (v) =>
                         openVideoPlayer(context, videoUrl: v.videoUrl),
+                    onOriginThreadTap: _openOriginThread,
                   ),
                   const SizedBox(height: 12),
                 ],
@@ -1851,6 +2231,8 @@ class _ThreadPageState extends State<ThreadPage> {
                           )
                         : null,
                     onAgreeTap: () => _togglePostAgree(post, isFirst: false),
+                    onDisagreeTap: () =>
+                        _togglePostDisagree(post, isFirst: false),
                     onReplyTap: replyEnabled
                         ? () => _openReplyEditor(quotePost: post)
                         : null,
@@ -1872,6 +2254,7 @@ class _ThreadPageState extends State<ThreadPage> {
                     onImageTap: _openThreadImage,
                     onVideoTap: (v) =>
                         openVideoPlayer(context, videoUrl: v.videoUrl),
+                    onOriginThreadTap: _openOriginThread,
                   );
                   if (post.id == _jumpPostId) {
                     final jumped = KeyedSubtree(key: _jumpPostKey, child: tile);
@@ -1996,6 +2379,7 @@ class _BottomReplyBar extends StatelessWidget {
         : null;
 
     return FrostedBlurBar(
+      isBottomBar: true,
       child: Padding(
         padding: EdgeInsets.fromLTRB(10, 8, 10, bottom + 8),
         child: LayoutBuilder(

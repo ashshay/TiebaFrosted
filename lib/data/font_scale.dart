@@ -16,6 +16,9 @@ enum FontCategory {
   final String label;
   final String hint;
 
+  /// 作者名一般是单行标题，不参与阅读行距调节。
+  bool get supportsLineHeight => this != FontCategory.author;
+
   static FontCategory? byName(String? name) {
     for (final category in values) {
       if (category.name == name) return category;
@@ -50,42 +53,71 @@ const double minFontTuning = 0.85;
 const double maxFontTuning = 1.35;
 const double fontTuningStep = 0.05;
 
-/// 单个分类的字号倍数与字重档位。
+/// 阅读行距倍率的调节范围与步进（1.0 为默认行距）。
+const double minLineHeightScale = 0.85;
+const double maxLineHeightScale = 1.50;
+const double lineHeightStep = 0.05;
+
+/// 单个分类的字号倍数、字重档位与行距微调倍率。
 @immutable
 class FontTuning {
   const FontTuning({
     this.scale = 1.0,
     this.weight = FontWeightChoice.inherit,
+    this.lineHeight = 1.0,
   });
 
   final double scale;
   final FontWeightChoice weight;
 
-  bool get isNeutral => (scale - 1.0).abs() < 0.001 && weight == FontWeightChoice.inherit;
+  /// 相对于全局阅读行距的微调倍率（1.0 = 跟随全局）。
+  final double lineHeight;
 
-  FontTuning copyWith({double? scale, FontWeightChoice? weight}) => FontTuning(
+  bool get isNeutral =>
+      (scale - 1.0).abs() < 0.001 &&
+      weight == FontWeightChoice.inherit &&
+      (lineHeight - 1.0).abs() < 0.001;
+
+  FontTuning copyWith({
+    double? scale,
+    FontWeightChoice? weight,
+    double? lineHeight,
+  }) => FontTuning(
     scale: scale == null ? this.scale : stepFontTuning(scale, 0),
     weight: weight ?? this.weight,
+    lineHeight: lineHeight == null
+        ? this.lineHeight
+        : stepLineHeight(lineHeight, 0),
   );
 
-  Map<String, Object?> toJson() => {'scale': scale, 'weight': weight.name};
+  Map<String, Object?> toJson() => {
+    'scale': scale,
+    'weight': weight.name,
+    if ((lineHeight - 1.0).abs() >= 0.001) 'lineHeight': lineHeight,
+  };
 
   static FontTuning fromJson(Object? json) {
     if (json is! Map) return const FontTuning();
     final rawScale = json['scale'];
     final scale = rawScale is num ? rawScale.toDouble() : 1.0;
+    final rawLineHeight = json['lineHeight'];
+    final lineHeight = rawLineHeight is num ? rawLineHeight.toDouble() : 1.0;
     return FontTuning(
       scale: stepFontTuning(scale, 0),
       weight: FontWeightChoice.byName(json['weight']?.toString()),
+      lineHeight: stepLineHeight(lineHeight, 0),
     );
   }
 
   @override
   bool operator ==(Object other) =>
-      other is FontTuning && other.scale == scale && other.weight == weight;
+      other is FontTuning &&
+      other.scale == scale &&
+      other.weight == weight &&
+      other.lineHeight == lineHeight;
 
   @override
-  int get hashCode => Object.hash(scale, weight);
+  int get hashCode => Object.hash(scale, weight, lineHeight);
 }
 
 const Map<FontCategory, FontTuning> defaultFontTuning = {
@@ -101,6 +133,15 @@ double stepFontTuning(double value, int steps) {
   if (!value.isFinite) return 1.0;
   final raw = steps == 0 ? value : value + fontTuningStep * steps;
   final clamped = raw.clamp(minFontTuning, maxFontTuning);
+  final ticks = (clamped * 100 / 5).round() * 5;
+  return ticks / 100;
+}
+
+/// 夹住阅读行距倍率并吸附到最近的 5% 档位。
+double stepLineHeight(double value, int steps) {
+  if (!value.isFinite) return 1.0;
+  final raw = steps == 0 ? value : value + lineHeightStep * steps;
+  final clamped = raw.clamp(minLineHeightScale, maxLineHeightScale);
   final ticks = (clamped * 100 / 5).round() * 5;
   return ticks / 100;
 }

@@ -374,21 +374,54 @@ Future<T?> showFrostedChoices<T>(
 }
 
 class FrostedBlurBar extends StatelessWidget {
-  const FrostedBlurBar({super.key, required this.child});
+  const FrostedBlurBar({
+    super.key,
+    required this.child,
+    this.scrolledUnder,
+    this.isBottomBar = false,
+  });
 
   final Widget child;
+  final bool? scrolledUnder;
+  final bool isBottomBar;
 
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
     if (context.isM3) {
-      final under = ScrolledUnderScope.of(context);
+      final hasBackdrop = context.hasBackdrop;
+      final under = isBottomBar || (scrolledUnder ?? ScrolledUnderScope.of(context));
+      if (context.isM3GlassOn) {
+        return M3GlassSurface(
+          tier: M3GlassTier.chrome,
+          baseColor: under ? scheme.surfaceContainer : scheme.surface,
+          baseAlpha: isBottomBar
+              ? 0.76
+              : (under ? 0.74 : (hasBackdrop ? 0.60 : null)),
+          baseSigma: isBottomBar
+              ? 18.0
+              : (under ? 16.0 : (hasBackdrop ? 10.0 : 0.0)),
+          active: isBottomBar || under || hasBackdrop,
+          borderEdges: isBottomBar
+              ? M3GlassBorderEdges.top
+              : M3GlassBorderEdges.bottom,
+          enableSheen: false,
+          child: child,
+        );
+      }
       final target = under ? scheme.surfaceContainer : scheme.surface;
       final side = under && target.a < 0.999
           ? Border(
-              bottom: BorderSide(
-                color: scheme.outlineVariant.withValues(alpha: 0.25),
-              ),
+              top: isBottomBar
+                  ? BorderSide(
+                      color: scheme.outlineVariant.withValues(alpha: 0.25),
+                    )
+                  : BorderSide.none,
+              bottom: !isBottomBar
+                  ? BorderSide(
+                      color: scheme.outlineVariant.withValues(alpha: 0.25),
+                    )
+                  : BorderSide.none,
             )
           : null;
       return AnimatedContainer(
@@ -887,9 +920,7 @@ class FrostedCard extends StatelessWidget {
     final effectiveRadius = isM3 && radius == AppCorner.lg
         ? M3Corner.md
         : radius;
-    final side = isM3 && bg.a < 0.999
-        ? BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.25))
-        : BorderSide.none;
+    final side = isM3 ? m3ReadingBorderSide(context, fill: bg) : BorderSide.none;
     final padded = SurfaceScope(
       level: nextLevel,
       child: Padding(padding: padding, child: child),
@@ -1098,9 +1129,7 @@ class FrostedSettingsGroup extends StatelessWidget {
     final scheme = context.colorScheme;
     if (isM3) {
       final rowFill = fill ?? scheme.surfaceContainer;
-      final side = rowFill.a < 0.999
-          ? BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.25))
-          : BorderSide.none;
+      final side = m3ReadingBorderSide(context, fill: rowFill);
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14),
         child: Column(

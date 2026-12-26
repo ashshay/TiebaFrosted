@@ -7,7 +7,7 @@ import '../widgets/comment_style_preview.dart';
 import '../widgets/common.dart';
 import '../widgets/segmented_capsule.dart';
 
-/// 评论区样式：卡片 / 融合、行距与留白，上面带一层示例楼的实时预览。
+/// 评论区样式：卡片 / 融合、楼层间距与留白，上面带一层示例楼的实时预览。
 ///
 /// 原来挤在「自定义显示」里，调一下要先跳两级；现在提到一级设置的「界面与外观」，
 /// 进来就能看到预览、直接拖松紧。
@@ -64,7 +64,7 @@ class SettingsCommentPage extends StatelessWidget {
               ),
             ),
           ),
-          const FrostedSectionTitle('行距与留白'),
+          const FrostedSectionTitle('楼层间距与留白'),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14),
             child: FrostedCard(

@@ -8,6 +8,7 @@ import 'package:prism_ui/context.dart';
 import 'package:prism_ui/divider.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/l10n.dart';
+import 'package:prism_ui/m3_glass.dart';
 import 'package:prism_ui/press_region.dart';
 import 'package:prism_ui/scroll_behavior.dart';
 import 'package:prism_ui/shape.dart';
@@ -193,9 +194,9 @@ class _NavigationSidebarState extends State<NavigationSidebar>
         );
       },
       child: isM3
-          ? ColoredBox(
-              color: context.colorScheme.surfaceContainer,
-              child: SafeArea(
+          ? _wrapM3RailSurface(
+              context,
+              SafeArea(
                 child: TweenAnimationBuilder<double>(
                   tween: Tween(end: widget.expanded ? 1.0 : 0.0),
                   duration: context.motionDuration(_expandDuration),
@@ -230,6 +231,22 @@ class _NavigationSidebarState extends State<NavigationSidebar>
                 ),
               ),
             ),
+    );
+  }
+  Widget _wrapM3RailSurface(BuildContext context, Widget child) {
+    if (context.hasBackdrop && context.isM3GlassOn) {
+      return M3GlassSurface(
+        tier: M3GlassTier.chrome,
+        baseAlpha: 0.76,
+        baseSigma: 16.0,
+        borderEdges: M3GlassBorderEdges.end,
+        enableSheen: false,
+        child: child,
+      );
+    }
+    return ColoredBox(
+      color: context.colorScheme.surfaceContainer,
+      child: child,
     );
   }
 }
@@ -281,18 +298,35 @@ class _SidebarOverlay extends StatelessWidget {
               },
               child: FocusScope(
                 autofocus: true,
-                child: Surface(
-                  color: colorScheme.chromeSurface,
-                  shape: BorderDirectional(
-                    end: Divider.createBorderSide(context),
-                  ),
-                  elevation: 8,
-                  shadowColor: colorScheme.shadow,
-                  child: AnimatedBuilder(
-                    animation: progress,
-                    builder: (_, _) => builder(progress.value),
-                  ),
-                ),
+                child: context.isM3 && context.isM3GlassOn
+                    ? M3GlassSurface(
+                        tier: M3GlassTier.overlay,
+                        baseColor: colorScheme.surfaceContainer,
+                        baseAlpha:
+                            colorScheme.brightness == Brightness.dark
+                                ? 0.80
+                                : 0.82,
+                        baseSigma: 22.0,
+                        borderEdges: M3GlassBorderEdges.end,
+                        grouped: false,
+                        elevation: 8,
+                        child: AnimatedBuilder(
+                          animation: progress,
+                          builder: (_, _) => builder(progress.value),
+                        ),
+                      )
+                    : Surface(
+                        color: colorScheme.chromeSurface,
+                        shape: BorderDirectional(
+                          end: Divider.createBorderSide(context),
+                        ),
+                        elevation: 8,
+                        shadowColor: colorScheme.shadow,
+                        child: AnimatedBuilder(
+                          animation: progress,
+                          builder: (_, _) => builder(progress.value),
+                        ),
+                      ),
               ),
             ),
           ),

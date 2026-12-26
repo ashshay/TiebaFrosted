@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import '../../data/local_db.dart';
 import '../../data/models.dart';
 import '../../data/repo.dart';
+import '../../data/settings.dart';
 import '../routes.dart';
 import '../widgets/common.dart';
 import '../widgets/forum_card.dart';
@@ -94,8 +95,10 @@ class _SearchPageState extends State<SearchPage> {
     final q = raw.trim();
     if (q.isEmpty) return;
     _controller.text = q;
-    await context.read<LocalDb>().addSearchHistory(q);
-    await _loadHistory();
+    if (!context.read<FrostedSettings>().incognitoMode) {
+      await context.read<LocalDb>().addSearchHistory(q);
+      await _loadHistory();
+    }
     if (mounted) {
       setState(() {
         _submitted = q;

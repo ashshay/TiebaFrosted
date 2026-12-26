@@ -102,9 +102,13 @@ class _HistoryPageState extends State<HistoryPage> {
     );
     if (ok != true || !mounted) return;
     await context.read<LocalDb>().clearHistory(type: _filterType);
-    if (_filterType == 1 && mounted) {
-      await Provider.of<FrostedStore?>(context, listen: false)
-          ?.reloadVisitedForums();
+    if (mounted) {
+      final store = Provider.of<FrostedStore?>(context, listen: false);
+      if (_filterType == 1) {
+        await store?.reloadVisitedForums();
+      } else if (_filterType == 2) {
+        store?.clearReadThreadIds();
+      }
     }
     await _load();
   }
@@ -221,6 +225,8 @@ class _HistoryPageState extends State<HistoryPage> {
                                 await db.deleteHistory(item.type, item.itemId);
                                 if (item.type == 1) {
                                   await store?.reloadVisitedForums();
+                                } else if (item.type == 2) {
+                                  await store?.reloadReadThreads();
                                 }
                                 await _load();
                               },

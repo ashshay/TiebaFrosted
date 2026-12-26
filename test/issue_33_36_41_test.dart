@@ -527,4 +527,179 @@ void main() {
       expect(hidden, isFalse);
     });
   });
+
+  group('吧内热门分栏与默认排序', () {
+    testWidgets('点选「热门」请求 sortType=3，小吧无热门分区时按热度兜底排序', (
+      tester,
+    ) async {
+      final env = await _makeBaseEnv();
+      final requestedSorts = <int>[];
+      final repo = _FakeForumRepo(
+        api: env.api,
+        store: env.store,
+        settings: env.settings,
+        db: env.db,
+        mediaSaver: MediaSaver(Dio()),
+        onGetForumPage: (page, sortType) async {
+          requestedSorts.add(sortType);
+          if (sortType == 3) {
+            // 模拟无服务端 1:13 热门分区的小吧：返回普通列表，校验按热度重排
+            return const ForumPageResult(
+              forum: TiebaForum(id: 100, name: '小众测试'),
+              page: TiebaPageInfo(currentPage: 1, totalPage: 1, hasMore: false),
+              navTabs: [ForumTab(tabId: 1, tabType: 14, tabName: '最新')],
+              threads: [
+                TiebaThread(
+                  id: 10,
+                  threadId: 10,
+                  title: '冷门帖',
+                  forumName: '小众测试',
+                  replyNum: 1,
+                  agree: TiebaAgree(agreeNum: 0),
+                ),
+                TiebaThread(
+                  id: 20,
+                  threadId: 20,
+                  title: '高赞热帖',
+                  forumName: '小众测试',
+                  replyNum: 50,
+                  agree: TiebaAgree(agreeNum: 200),
+                ),
+              ],
+            );
+          }
+          return const ForumPageResult(
+            forum: TiebaForum(id: 100, name: '小众测试'),
+            page: TiebaPageInfo(currentPage: 1, totalPage: 1, hasMore: false),
+            navTabs: [ForumTab(tabId: 1, tabType: 14, tabName: '最新')],
+            threads: [
+              TiebaThread(
+                id: 1,
+                threadId: 1,
+                title: '最新普通帖',
+                forumName: '小众测试',
+              ),
+            ],
+          );
+        },
+        onGetByIds: (_) async => const [],
+      );
+
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            Provider<LocalDb>.value(value: env.db),
+            Provider<MediaSaver>.value(value: MediaSaver(Dio())),
+            Provider<TiebaRepo>.value(value: repo),
+            ChangeNotifierProvider<FrostedSettings>.value(value: env.settings),
+            ChangeNotifierProvider<FrostedStore>.value(value: env.store),
+            ChangeNotifierProvider<ChromeController>(
+              create: (_) => ChromeController(),
+            ),
+          ],
+          child: PrismApp(
+            theme: frostedTheme(
+              brightness: Brightness.light,
+              accentArgb: defaultAccent.toARGB32(),
+            ),
+            localizationsDelegates: FrostedUiLocalizations.delegates,
+            supportedLocales: const [Locale('zh', 'CN')],
+            locale: const Locale('zh', 'CN'),
+            builder: (context, child) => ViewScope(
+              size: const Size(412, 915),
+              isMobile: true,
+              child: child ?? const SizedBox.shrink(),
+            ),
+            home: const ForumPage(forumName: '小众测试'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(requestedSorts, [0]);
+      expect(find.text('热门'), findsOneWidget);
+
+      await tester.tap(find.text('热门'));
+      await tester.pumpAndSettle();
+      expect(requestedSorts, [0, 3]);
+      final hotY = tester.getTopLeft(find.text('高赞热帖')).dy;
+      final coldY = tester.getTopLeft(find.text('冷门帖')).dy;
+      expect(hotY, lessThan(coldY));
+    });
+
+    testWidgets('defaultSortType=2 时进入贴吧默认直达「热门」并请求 sortType=3', (
+      tester,
+    ) async {
+      final env = await _makeBaseEnv();
+      await env.settings.setDefaultSortType(2);
+      final requestedSorts = <int>[];
+      final repo = _FakeForumRepo(
+        api: env.api,
+        store: env.store,
+        settings: env.settings,
+        db: env.db,
+        mediaSaver: MediaSaver(Dio()),
+        onGetForumPage: (page, sortType) async {
+          requestedSorts.add(sortType);
+          return const ForumPageResult(
+            forum: TiebaForum(id: 200, name: '显卡'),
+            page: TiebaPageInfo(currentPage: 1, totalPage: 2, hasMore: true),
+            navTabs: [
+              ForumTab(tabId: 1, tabType: 13, tabName: '热门'),
+              ForumTab(tabId: 503, tabType: 14, tabName: '最新'),
+            ],
+            threads: [
+              TiebaThread(
+                id: 30,
+                threadId: 30,
+                title: '显卡吧热门帖',
+                forumName: '显卡',
+              ),
+            ],
+          );
+        },
+        onGetByIds: (_) async => const [],
+      );
+
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            Provider<LocalDb>.value(value: env.db),
+            Provider<MediaSaver>.value(value: MediaSaver(Dio())),
+            Provider<TiebaRepo>.value(value: repo),
+            ChangeNotifierProvider<FrostedSettings>.value(value: env.settings),
+            ChangeNotifierProvider<FrostedStore>.value(value: env.store),
+            ChangeNotifierProvider<ChromeController>(
+              create: (_) => ChromeController(),
+            ),
+          ],
+          child: PrismApp(
+            theme: frostedTheme(
+              brightness: Brightness.light,
+              accentArgb: defaultAccent.toARGB32(),
+            ),
+            localizationsDelegates: FrostedUiLocalizations.delegates,
+            supportedLocales: const [Locale('zh', 'CN')],
+            locale: const Locale('zh', 'CN'),
+            builder: (context, child) => ViewScope(
+              size: const Size(412, 915),
+              isMobile: true,
+              child: child ?? const SizedBox.shrink(),
+            ),
+            home: const ForumPage(forumName: '显卡'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(requestedSorts, [3]);
+      expect(find.text('显卡吧热门帖'), findsOneWidget);
+    });
+  });
 }

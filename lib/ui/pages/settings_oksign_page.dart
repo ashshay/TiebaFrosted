@@ -5,9 +5,13 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/platform.dart';
+import '../../data/models.dart';
+import '../../data/native_channels.dart';
 import '../../data/oksign_notifier.dart';
 import '../../data/repo.dart';
 import '../../data/settings.dart';
+import '../../data/store.dart';
 import '../chrome.dart';
 import '../routes.dart';
 import '../widgets/common.dart';
@@ -28,7 +32,7 @@ class _SettingsOkSignPageState extends State<SettingsOkSignPage> {
   String _currentStatus = '';
   final List<String> _logs = [];
 
-  Future<void> _startOkSign() async {
+  Future<void> _startOkSign({List<FollowedForum>? retryForums}) async {
     if (_running) return;
     if (!await ensureLoggedIn(context, reason: '登录后即可使用一键全签')) return;
     if (!mounted) return;
@@ -36,19 +40,20 @@ class _SettingsOkSignPageState extends State<SettingsOkSignPage> {
     setState(() {
       _running = true;
       _current = 0;
-      _total = 0;
+      _total = retryForums?.length ?? 0;
       _currentForum = '';
-      _currentStatus = '正在获取关注贴吧列表...';
+      _currentStatus = retryForums != null
+          ? '正在重签 ${retryForums.length} 个失败贴吧...'
+          : '正在获取关注贴吧列表...';
       _logs.clear();
     });
     final accent = context.colorScheme.primary;
     final repo = context.read<TiebaRepo>();
-    // 和顶栏那个快捷入口共用同一条系统通知：页内进度条 + 通知栏进度条一起走，
-    // 用户退到后台也能看到签到进行到第几个吧。
     await okSignNotifier.report(OkSignProgress.starting(), accent: accent);
 
     try {
       final result = await repo.okSignAll(
+        forumsOverride: retryForums,
         onProgress: (cur, total, forum, status) {
           unawaited(
             okSignNotifier.report(
@@ -73,8 +78,6 @@ class _SettingsOkSignPageState extends State<SettingsOkSignPage> {
           });
         },
       );
-      // 收尾那一帧和界面无关：页面已经关掉也要把进度条撤掉，
-      // 否则通知栏会一直留一条「签到中」。
       final summary =
           '签到完成：共 ${result.total} 吧，本次成功 ${result.signed}，已签跳过 ${result.skipped}，失败 ${result.failed}';
       await okSignNotifier.report(
@@ -90,7 +93,6 @@ class _SettingsOkSignPageState extends State<SettingsOkSignPage> {
         _currentStatus = summary;
       });
       showFrostedToast(context, summary);
-      // 首页的关注列表要重拉一次，等级徽章才会转成「已签」的灰底对勾。
       context.read<ChromeController>().requestHomeRefresh();
     } on Object catch (e) {
       final message = cleanError(e);
@@ -104,6 +106,53 @@ class _SettingsOkSignPageState extends State<SettingsOkSignPage> {
         _currentStatus = '出错：$message';
       });
       showFrostedToast(context, message, level: BannerLevel.error);
+    }
+  }
+
+  Future<void> _startAllAccountsSign() async {
+    if (_running) return;
+    setState(() {
+      _running = true;
+      _current = 0;
+      _total = 0;
+      _currentForum = '';
+      _currentStatus = '正在为全部已登录账号签到...';
+      _logs.clear();
+    });
+    try {
+      final repo = context.read<TiebaRepo>();
+      final results = await repo.okSignAllAccounts(
+        onProgress: (accIdx, accTotal, accName, forum, status) {
+          if (!mounted) return;
+          setState(() {
+            _current = accIdx;
+            _total = accTotal;
+            _currentForum = '[$accIdx/$accTotal] $accName · $forum';
+            _currentStatus = status;
+            if (status != '签到中...') {
+              _logs.insert(0, '[$accName] $forum：$status');
+            }
+          });
+        },
+      );
+      if (!mounted) return;
+      final totalSigned = results.fold<int>(0, (sum, r) => sum + r.signed);
+      final totalFailed = results.fold<int>(0, (sum, r) => sum + r.failed);
+      final summary =
+          '多账号签到完成：共 ${results.length} 个账号，成功 $totalSigned 吧，失败 $totalFailed 吧';
+      setState(() {
+        _running = false;
+        _currentStatus = summary;
+      });
+      showFrostedToast(context, summary);
+      context.read<ChromeController>().requestHomeRefresh();
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _running = false;
+        _currentStatus = '出错：${cleanError(e)}';
+      });
+      showFrostedToast(context, cleanError(e), level: BannerLevel.error);
     }
   }
 
@@ -147,6 +196,15 @@ class _SettingsOkSignPageState extends State<SettingsOkSignPage> {
   @override
   Widget build(BuildContext context) {
     final settings = context.watch<FrostedSettings>();
+    final accountCount = Provider.of<FrostedStore?>(context)?.accounts.length ?? 0;
+    final failedForums = [
+      for (final m in settings.okSignLastFailed)
+        FollowedForum(
+          forumId: (m['forumId'] as num?)?.toInt() ?? 0,
+          forumName: (m['forumName'] ?? '').toString(),
+          levelId: (m['levelId'] as num?)?.toInt() ?? 0,
+        ),
+    ].where((f) => f.forumId > 0 && f.forumName.isNotEmpty).toList();
     final scheme = context.colorScheme;
     final progress = _total > 0 ? (_current / _total).clamp(0.0, 1.0) : 0.0;
     final timeLabel = _formatTime(
@@ -204,6 +262,28 @@ class _SettingsOkSignPageState extends State<SettingsOkSignPage> {
                     child: Text(_running ? '正在签到...' : '开始一键全签'),
                   ),
                 ),
+                if (failedForums.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton(
+                      onPressed: _running
+                          ? null
+                          : () => _startOkSign(retryForums: failedForums),
+                      child: Text('仅重签失败贴吧（${failedForums.length} 个）'),
+                    ),
+                  ),
+                ],
+                if (accountCount > 1) ...[
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton(
+                      onPressed: _running ? null : _startAllAccountsSign,
+                      child: Text('全部账号一键签到（$accountCount 个）'),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -239,6 +319,23 @@ class _SettingsOkSignPageState extends State<SettingsOkSignPage> {
                 trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
                 onPressed: () => _pickAutoSignTime(settings),
               ),
+              if (frostedIsAndroid)
+                FrostedListRow(
+                  title: const Text('允许后台运行（忽略电池优化）'),
+                  subtitle: const Text('直达系统电池设置，降低定时签到被杀后台的概率'),
+                  trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                  onPressed: () async {
+                    final ok =
+                        await NativeChannels.openBatteryOptimizationSettings();
+                    if (!ok && context.mounted) {
+                      showFrostedToast(
+                        context,
+                        '无法打开系统电池设置，请手动前往应用详情调整',
+                        level: BannerLevel.error,
+                      );
+                    }
+                  },
+                ),
             ],
           ),
           if (settings.autoSignLastDate.isNotEmpty) ...[

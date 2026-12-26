@@ -1,6 +1,8 @@
 import 'package:flutter/widgets.dart';
+import 'package:prism_ui/app_corners.dart';
 import 'package:prism_ui/card_surface.dart';
 import 'package:prism_ui/context.dart';
+import 'package:prism_ui/m3_glass.dart';
 import 'package:prism_ui/motion.dart';
 import 'package:prism_ui/press_surface.dart';
 import 'package:prism_ui/shape.dart';
@@ -180,31 +182,71 @@ class FloatingActionButton extends StatelessWidget {
       );
     }
 
-    Widget button = Surface(
-      color: Colors.transparent,
-      shape: shape,
-      elevation: elevation,
-      shadowColor: scheme.shadow.withValues(
-        alpha: scheme.brightness == Brightness.dark ? 0.45 : 0.25,
-      ),
-      child: PressSurface(
-        fill: fill,
-        shape: shape,
-        foreground: fg,
-        inkColor: fg,
-        look: context.isM3 ? PressLook.ink : PressLook.tint,
-        minimum: isExtended
-            ? BoxConstraints(minWidth: dim, minHeight: dim)
-            : BoxConstraints.tightFor(width: dim, height: dim),
-        onPressed: onPressed,
-        clipsChild: true,
-        child: SizedBox(
-          height: dim,
-          width: isExtended ? null : dim,
-          child: inner,
-        ),
-      ),
-    );
+    final useSurfaceGlass =
+        tone == FabTone.surface && context.isM3 && context.m3Glass.isFull;
+    final fabRadius = size == FabSize.circular
+        ? BorderRadius.circular(M3Corner.full)
+        : BorderRadius.circular(
+            context.corner(switch (size) {
+              FabSize.small => M3Corner.md,
+              FabSize.regular || FabSize.extended => M3Corner.lg,
+              FabSize.large => M3Corner.xl,
+              FabSize.circular => M3Corner.full,
+            }),
+          );
+    Widget button = useSurfaceGlass
+        ? M3GlassSurface(
+            tier: M3GlassTier.chrome,
+            baseColor: fill,
+            baseSigma: 16.0,
+            borderRadius: fabRadius,
+            borderEdges: M3GlassBorderEdges.all,
+            grouped: true,
+            fullOnly: true,
+            elevation: elevation,
+            child: PressSurface(
+              fill: const Color(0x00000000),
+              shape: shape,
+              foreground: fg,
+              inkColor: fg,
+              look: PressLook.ink,
+              minimum: isExtended
+                  ? BoxConstraints(minWidth: dim, minHeight: dim)
+                  : BoxConstraints.tightFor(width: dim, height: dim),
+              onPressed: onPressed,
+              clipsChild: true,
+              child: SizedBox(
+                height: dim,
+                width: isExtended ? null : dim,
+                child: inner,
+              ),
+            ),
+          )
+        : Surface(
+            color: Colors.transparent,
+            shape: shape,
+            elevation: elevation,
+            shadowColor: scheme.shadow.withValues(
+              alpha: scheme.brightness == Brightness.dark ? 0.45 : 0.25,
+            ),
+            child: PressSurface(
+              fill: fill,
+              shape: shape,
+              foreground: fg,
+              inkColor: fg,
+              look: context.isM3 ? PressLook.ink : PressLook.tint,
+              minimum: isExtended
+                  ? BoxConstraints(minWidth: dim, minHeight: dim)
+                  : BoxConstraints.tightFor(width: dim, height: dim),
+              onPressed: onPressed,
+              clipsChild: true,
+              child: SizedBox(
+                height: dim,
+                width: isExtended ? null : dim,
+                child: inner,
+              ),
+            ),
+          );
 
     if (onLongPress != null) {
       button = GestureDetector(onLongPress: onLongPress, child: button);

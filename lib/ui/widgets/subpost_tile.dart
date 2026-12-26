@@ -24,10 +24,12 @@ class SubPostTile extends StatelessWidget {
     this.lzUserId = 0,
     this.commentStyle,
     this.showUsername,
+    this.hideIpAddress,
     this.onAuthorTap,
     this.onReplyTap,
     this.onLongPress,
     this.onAgreeTap,
+    this.onDisagreeTap,
     this.onLinkTap,
     this.onAtTap,
     this.onImageTap,
@@ -37,10 +39,12 @@ class SubPostTile extends StatelessWidget {
   final int lzUserId;
   final CommentStyle? commentStyle;
   final bool? showUsername;
+  final bool? hideIpAddress;
   final VoidCallback? onAuthorTap;
   final VoidCallback? onReplyTap;
   final VoidCallback? onLongPress;
   final VoidCallback? onAgreeTap;
+  final VoidCallback? onDisagreeTap;
   final void Function(String url)? onLinkTap;
   final void Function(int uid, String name)? onAtTap;
   final void Function(List<RichImageNode> images, int index)? onImageTap;
@@ -51,30 +55,38 @@ class SubPostTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final CommentStyle style;
     final bool showUser;
-    if (commentStyle != null && showUsername != null) {
+    final bool hideIp;
+    if (commentStyle != null && showUsername != null && hideIpAddress != null) {
       style = commentStyle!;
       showUser = showUsername!;
+      hideIp = hideIpAddress!;
     } else {
       final slice = context
           .select<
             FrostedSettings,
-            ({CommentStyle commentStyle, bool showUsername})
+            ({CommentStyle commentStyle, bool showUsername, bool hideIpAddress})
           >(
             (s) => (
               commentStyle: s.commentStyle,
               showUsername: s.showBothUsernameAndNickname,
+              hideIpAddress: s.hideIpAddress,
             ),
           );
       style = commentStyle ?? slice.commentStyle;
       showUser = showUsername ?? slice.showUsername;
+      hideIp = hideIpAddress ?? slice.hideIpAddress;
     }
     if (style == CommentStyle.merged) {
-      return _buildMerged(context, showUsername: showUser);
+      return _buildMerged(context, showUsername: showUser, hideIpAddress: hideIp);
     }
-    return _buildCard(context, showUsername: showUser);
+    return _buildCard(context, showUsername: showUser, hideIpAddress: hideIp);
   }
 
-  Widget _buildCard(BuildContext context, {required bool showUsername}) {
+  Widget _buildCard(
+    BuildContext context, {
+    required bool showUsername,
+    required bool hideIpAddress,
+  }) {
     final scheme = context.colorScheme;
     final authorName = remarkNameOf(
       context,
@@ -84,7 +96,8 @@ class SubPostTile extends StatelessWidget {
     final meta = joinMeta([
       if (showUsername) subPost.author.atUserName,
       if (subPost.time > 0) formatTiebaTime(subPost.time),
-      if (subPost.author.ipAddress.isNotEmpty) subPost.author.ipAddress,
+      if (!hideIpAddress && subPost.author.ipAddress.isNotEmpty)
+        subPost.author.ipAddress,
     ]);
 
     return FrostedCard(
@@ -159,6 +172,31 @@ class SubPostTile extends StatelessWidget {
                           .copyWith(color: scheme.onSurfaceVariant),
                     ),
                     const Spacer(),
+                    if (onDisagreeTap != null)
+                      PressScale(
+                        scale: 0.94,
+                        child: FrostedTapSurface(
+                          onPressed: () {
+                            Haptics.lightImpact();
+                            onDisagreeTap!();
+                          },
+                          pill: true,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 4,
+                            ),
+                            child: GlyphIcon(
+                              FrostedGlyphs.dislike,
+                              size: 14,
+                              color: subPost.agree.isDisagreed
+                                  ? scheme.primary
+                                  : scheme.onSurfaceVariant,
+                              fill: subPost.agree.isDisagreed ? 1 : 0,
+                            ),
+                          ),
+                        ),
+                      ),
                     if (onAgreeTap != null)
                       PressScale(
                         scale: 0.94,
@@ -188,7 +226,11 @@ class SubPostTile extends StatelessWidget {
   }
 
   /// 融合样式：与楼层一致，去掉卡片底，时间·发帖地与点赞同排。
-  Widget _buildMerged(BuildContext context, {required bool showUsername}) {
+  Widget _buildMerged(
+    BuildContext context, {
+    required bool showUsername,
+    required bool hideIpAddress,
+  }) {
     final scheme = context.colorScheme;
     final authorName = remarkNameOf(
       context,
@@ -198,7 +240,8 @@ class SubPostTile extends StatelessWidget {
     final meta = joinMeta([
       if (showUsername) subPost.author.atUserName,
       if (subPost.time > 0) formatTiebaDay(subPost.time),
-      if (subPost.author.ipAddress.isNotEmpty) subPost.author.ipAddress,
+      if (!hideIpAddress && subPost.author.ipAddress.isNotEmpty)
+        subPost.author.ipAddress,
     ]);
 
     return GestureDetector(
@@ -278,6 +321,31 @@ class SubPostTile extends StatelessWidget {
                           )
                         else
                           const Spacer(),
+                        if (onDisagreeTap != null)
+                          PressScale(
+                            scale: 0.94,
+                            child: FrostedTapSurface(
+                              onPressed: () {
+                                Haptics.lightImpact();
+                                onDisagreeTap!();
+                              },
+                              pill: true,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                child: GlyphIcon(
+                                  FrostedGlyphs.dislike,
+                                  size: 14,
+                                  color: subPost.agree.isDisagreed
+                                      ? scheme.primary
+                                      : scheme.onSurfaceVariant,
+                                  fill: subPost.agree.isDisagreed ? 1 : 0,
+                                ),
+                              ),
+                            ),
+                          ),
                         if (onAgreeTap != null)
                           PressScale(
                             scale: 0.94,

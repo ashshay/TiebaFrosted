@@ -116,6 +116,7 @@ Future<void> openThread(
   int? subPostId,
   String initialTitle = '',
   bool fromStore = false,
+  bool initialSeeLz = false,
   bool focusReplies = false,
 }) => openDetail(
   context,
@@ -129,6 +130,7 @@ Future<void> openThread(
     initialSubPostId: subPostId,
     initialTitle: initialTitle,
     fromStore: fromStore,
+    initialSeeLz: initialSeeLz,
   ),
   selection: 'thread:$threadId',
 );
@@ -395,18 +397,22 @@ Future<void> openHotTopicDetail(
 Future<void> openImageViewer(
   BuildContext context, {
   required List<RichImageNode> images,
+  List<ViewerImageMeta> imageMetas = const [],
   int initialIndex = 0,
   bool hasMore = false,
   bool eagerLoadMore = false,
   ImageBatchLoader? onLoadMore,
+  void Function(int postId, int floor)? onLocateFloor,
 }) => pushLightboxPage(
   context,
   ImageViewerPage(
     images: images,
+    imageMetas: imageMetas,
     initialIndex: initialIndex,
     hasMore: hasMore,
     eagerLoadMore: eagerLoadMore,
     onLoadMore: onLoadMore,
+    onLocateFloor: onLocateFloor,
   ),
 );
 

@@ -1,13 +1,19 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
+import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/platform.dart';
 import '../../data/image_cache.dart';
 import '../../data/local_db.dart';
+import '../../data/native_channels.dart';
 import '../../data/settings.dart';
+import '../../data/store.dart';
+import '../nav.dart';
 import '../widgets/common.dart';
+import 'backup_restore_page.dart';
 
 /// 更多设置页：图片缓存统计与清理、历史清理与网络选项。
 class SettingsMorePage extends StatefulWidget {
@@ -99,6 +105,28 @@ class _SettingsMorePageState extends State<SettingsMorePage> {
           FrostedSettingsGroup(
             children: [
               FrostedListRow(
+                title: const Text('备份与恢复（脱敏 JSON）'),
+                subtitle: const Text('导出或恢复设置、屏蔽规则、置顶吧与备注，不含账号凭据'),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () => pushPage(context, const BackupRestorePage()),
+              ),
+              if (frostedIsAndroid)
+                FrostedListRow(
+                  title: const Text('设为默认打开贴吧链接'),
+                  subtitle: const Text('直达系统「默认打开」设置，接管贴吧网页与深链'),
+                  trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                  onPressed: () async {
+                    final ok = await NativeChannels.openDefaultLinksSettings();
+                    if (!ok && context.mounted) {
+                      showFrostedToast(
+                        context,
+                        '无法打开默认链接设置，请前往系统应用详情调整',
+                        level: BannerLevel.error,
+                      );
+                    }
+                  },
+                ),
+              FrostedListRow(
                 title: const Text('清理图片缓存'),
                 subtitle: Text(cacheSubtitle),
                 onPressed: _clearingCache ? null : _clearImageCache,
@@ -114,6 +142,14 @@ class _SettingsMorePageState extends State<SettingsMorePage> {
                   );
                   if (ok == true && context.mounted) {
                     await context.read<LocalDb>().clearHistory();
+                    if (context.mounted) {
+                      final store = Provider.of<FrostedStore?>(
+                        context,
+                        listen: false,
+                      );
+                      await store?.reloadVisitedForums();
+                      store?.clearReadThreadIds();
+                    }
                     if (context.mounted) showFrostedToast(context, '已清空浏览历史');
                   }
                 },

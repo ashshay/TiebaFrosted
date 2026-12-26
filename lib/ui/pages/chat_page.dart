@@ -301,6 +301,50 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
+  Future<void> _sendSticker(CustomStickerRecord sticker) async {
+    if (_sending) return;
+    final file = File(sticker.filePath);
+    if (!file.existsSync()) {
+      showFrostedToast(context, '表情文件已缺失', level: BannerLevel.error);
+      return;
+    }
+    final warning = await showPrivateMessageWarning(
+      context,
+      peerUid: widget.peerUid,
+    );
+    if (warning != WriteWarningChoice.stay || !mounted) return;
+    final im = context.read<ImCenter>();
+    final conv = im.conversationOf(widget.peerUid);
+    setState(() => _sending = true);
+    try {
+      final dims = await _imageSize(file);
+      if (!mounted) return;
+      final result = await im.sendImage(
+        peerUid: widget.peerUid,
+        file: file,
+        width: dims.width,
+        height: dims.height,
+        peerName: conv?.peerName ?? widget.initialName,
+        peerNameShow: conv?.peerNameShow ?? widget.initialNameShow,
+        peerPortrait: conv?.peerPortrait ?? widget.initialPortrait,
+      );
+      if (!mounted) return;
+      if (result.status == ImMessageStatus.failed) {
+        showFrostedToast(
+          context,
+          result.failReason.isNotEmpty ? result.failReason : '表情发送失败',
+          level: BannerLevel.error,
+        );
+      }
+    } on Object catch (e) {
+      if (mounted) {
+        showFrostedToast(context, cleanError(e), level: BannerLevel.error);
+      }
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
   Future<void> _pickAndSendImage() async {
     if (_sending) return;
     final warning = await showPrivateMessageWarning(
@@ -1074,6 +1118,7 @@ class _ChatPageState extends State<ChatPage> {
                   height: 210,
                   bottomPadding: bottom,
                   onSelect: _insertEmoji,
+                  onSelectSticker: _sendSticker,
                 )
               : const SizedBox(width: double.infinity),
         ),

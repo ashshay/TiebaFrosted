@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
@@ -6,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import 'adaptive.dart';
 import 'haptics.dart';
 import 'inherited.dart';
+import 'm3_glass.dart';
 import 'navigation_bar.dart' as m3_nav;
 import 'navigation_dock.dart';
 import 'sidebar.dart';
@@ -33,6 +35,7 @@ class AdaptiveShellScaffold extends StatefulWidget {
     this.dockWrapper,
     this.dockStyle = NavigationDockStyle.floating,
     this.floatingActionButton,
+    this.reserveFloatingFabSlot = false,
     this.railExpandedWidth,
     this.glassStyle,
     this.tintSelection = false,
@@ -84,6 +87,10 @@ class AdaptiveShellScaffold extends StatefulWidget {
   /// M3 模式下贴底标准栏右上方 / Rail 顶部槽位承接的 FAB。
   final Widget? floatingActionButton;
 
+  /// 为 `true` 时，即便当前 tab 暂时隐藏了 [floatingActionButton]，
+  /// 悬浮胶囊底栏仍按并排 FAB 预留相同宽度，避免切换页面时胶囊长度跳变。
+  final bool reserveFloatingFabSlot;
+
   /// M3 展开态侧栏宽度（默认 256dp，桌面可传 280dp）。
   final double? railExpandedWidth;
 
@@ -126,7 +133,68 @@ class _AdaptiveShellScaffoldState extends State<AdaptiveShellScaffold> {
           ),
       ];
       final hasFab = widget.floatingActionButton != null;
-      final bottomPadding = MediaQuery.paddingOf(context).bottom;
+      final m3Layout = context.m3DockLayout;
+      if (m3Layout == M3DockLayout.floating) {
+        final mq = MediaQuery.of(context);
+        final bottomMargin = m3_nav.m3FloatingBottomMargin(context);
+        // 胶囊长度严格与 Prism 液态玻璃底栏一致，且全页恒定居中不因 FAB 偏移或缩窄。
+        final barWidth = dockBarWidthFor(mq.size.width, count);
+        final floatingBar = _NavProbe(
+          indexAt: (local, size) =>
+              m3_nav.m3FloatingDockIndexAt(local, count, size),
+          selectedIndex: widget.selectedIndex,
+          onReselected: widget.onReselected,
+          onDoubleTap: widget.onDoubleTap,
+          onLongPress: widget.onLongPress,
+          child: m3_nav.M3FloatingNavigationBar(
+            destinations: m3Destinations,
+            selectedIndex: widget.selectedIndex,
+            onDestinationSelected: widget.onSelected,
+            maxWidth: barWidth,
+          ),
+        );
+        final wrappedDock =
+            widget.dockWrapper?.call(context, floatingBar) ?? floatingBar;
+        final liftedFab = hasFab
+            ? (widget.dockWrapper?.call(
+                  context,
+                  widget.floatingActionButton!,
+                ) ??
+                widget.floatingActionButton!)
+            : null;
+        return BackdropGroup(
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: BottomInsetScope(
+                  inset: m3_nav.m3NavigationInsetOf(
+                    context,
+                    hasFab: hasFab,
+                    layout: m3Layout,
+                  ),
+                  child: _maybeCapped(widget.body),
+                ),
+              ),
+              if (liftedFab != null)
+                Positioned(
+                  right: 16,
+                  bottom: bottomMargin + m3_nav.m3FloatingBarHeight + 16,
+                  child: liftedFab,
+                ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: bottomMargin,
+                child: Center(heightFactor: 1, child: wrappedDock),
+              ),
+            ],
+          ),
+        );
+      }
+      final bottomPadding = math.max(
+        MediaQuery.viewPaddingOf(context).bottom,
+        MediaQuery.paddingOf(context).bottom,
+      );
       final bar = _NavProbe(
         indexAt: (local, size) =>
             m3_nav.m3FixedDockIndexAt(local, count, size),
@@ -141,31 +209,37 @@ class _AdaptiveShellScaffoldState extends State<AdaptiveShellScaffold> {
         ),
       );
       final wrappedBar = widget.dockWrapper?.call(context, bar) ?? bar;
-      return Stack(
-        children: [
-          Positioned.fill(
-            child: BottomInsetScope(
-              inset: m3_nav.m3NavigationInsetOf(context, hasFab: hasFab),
-              child: _maybeCapped(widget.body),
+      return BackdropGroup(
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: BottomInsetScope(
+                inset: m3_nav.m3NavigationInsetOf(
+                  context,
+                  hasFab: hasFab,
+                  layout: m3Layout,
+                ),
+                child: _maybeCapped(widget.body),
+              ),
             ),
-          ),
-          if (hasFab)
-            Positioned(
-              right: 16,
-              bottom: m3_nav.m3FixedBarHeight + bottomPadding + 16,
-              child: widget.dockWrapper?.call(
-                    context,
+            if (hasFab)
+              Positioned(
+                right: 16,
+                bottom: m3_nav.m3FixedBarHeight + bottomPadding + 16,
+                child: widget.dockWrapper?.call(
+                      context,
+                      widget.floatingActionButton!,
+                    ) ??
                     widget.floatingActionButton!,
-                  ) ??
-                  widget.floatingActionButton!,
+              ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: wrappedBar,
             ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: wrappedBar,
-          ),
-        ],
+          ],
+        ),
       );
     }
     final dock = _NavProbe(

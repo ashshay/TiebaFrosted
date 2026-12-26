@@ -74,11 +74,48 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
   Duration? _gestureSeekBase;
   Duration? _gestureSeekTarget;
 
+  // 左/右竖滑亮度与音量手势 + Android 画中画（PiP）
+  bool _brightnessModified = false;
+  bool _pipSupported = false;
+  bool _inPipMode = false;
+  StreamSubscription<bool>? _pipSub;
+  String? _verticalHudLabel;
+  double? _verticalHudValue;
+  bool? _verticalDraggingLeft;
+  double _verticalBaseValue = 0.5;
+  double _verticalAccumDy = 0;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     unawaited(_init());
+    unawaited(_initPip());
+  }
+
+  Future<void> _initPip() async {
+    final supported = await NativeChannels.isPipSupported();
+    if (!mounted || !supported) return;
+    setState(() => _pipSupported = true);
+    _pipSub = NativeChannels.pipModeStream.listen((inPip) {
+      if (!mounted) return;
+      setState(() {
+        _inPipMode = inPip;
+        if (inPip) _controlsVisible = false;
+      });
+    });
+  }
+
+  Future<void> _enterPip() async {
+    final ctrl = _controller;
+    final ratio = ctrl != null && ctrl.value.aspectRatio > 0
+        ? ctrl.value.aspectRatio
+        : (16 / 9);
+    final w = (ratio * 100).round().clamp(50, 220);
+    final ok = await NativeChannels.enterPip(width: w, height: 100);
+    if (!ok && mounted) {
+      showFrostedToast(context, '当前系统暂不支持画中画小窗', level: BannerLevel.error);
+    }
   }
 
   @override
@@ -267,7 +304,9 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _hideTimer?.cancel();
+    _pipSub?.cancel();
     _setScreenAwake(false);
+    if (_brightnessModified) unawaited(NativeChannels.resetBrightness());
     if (_fullscreen) unawaited(_restoreSystemChrome());
     _controller?.removeListener(_onUpdate);
     _controller?.dispose();
@@ -355,6 +394,60 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
     _armAutoHide();
   }
 
+  Future<void> _onVerticalDragStart(DragStartDetails d, double width) async {
+    if (_inPipMode || frostedIsDesktop) return;
+    final size = MediaQuery.sizeOf(context);
+    // 避开左右 24dp 边缘手势区与预测性返回。
+    if (d.globalPosition.dx < 24 || d.globalPosition.dx > size.width - 24) {
+      return;
+    }
+    final isLeft = d.localPosition.dx < width / 2;
+    _verticalDraggingLeft = isLeft;
+    _verticalAccumDy = 0;
+    final current = isLeft
+        ? await NativeChannels.getBrightness()
+        : await NativeChannels.getVolume();
+    if (!mounted || _verticalDraggingLeft != isLeft) return;
+    _verticalBaseValue = current;
+    setState(() {
+      _verticalHudLabel = isLeft ? '亮度' : '音量';
+      _verticalHudValue = current;
+    });
+  }
+
+  void _onVerticalDragUpdate(DragUpdateDetails d, double height) {
+    final isLeft = _verticalDraggingLeft;
+    if (isLeft == null || height <= 0) return;
+    _verticalAccumDy -= d.primaryDelta ?? 0;
+    final span = height * 0.6;
+    final delta = span > 0 ? _verticalAccumDy / span : 0.0;
+    if (isLeft) {
+      final next = (_verticalBaseValue + delta).clamp(0.01, 1.0);
+      _brightnessModified = true;
+      unawaited(NativeChannels.setBrightness(next));
+      setState(() {
+        _verticalHudLabel = '亮度';
+        _verticalHudValue = next;
+      });
+    } else {
+      final next = (_verticalBaseValue + delta).clamp(0.0, 1.0);
+      unawaited(NativeChannels.setVolume(next));
+      setState(() {
+        _verticalHudLabel = '音量';
+        _verticalHudValue = next;
+      });
+    }
+  }
+
+  void _onVerticalDragEnd() {
+    if (_verticalDraggingLeft == null) return;
+    _verticalDraggingLeft = null;
+    setState(() {
+      _verticalHudLabel = null;
+      _verticalHudValue = null;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final ctrl = _controller;
@@ -414,6 +507,12 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
                         _onCanvasDragUpdate(d, box.maxWidth),
                     onHorizontalDragEnd: (_) => _onCanvasDragEnd(),
                     onHorizontalDragCancel: _cancelCanvasDrag,
+                    onVerticalDragStart: (d) =>
+                        unawaited(_onVerticalDragStart(d, box.maxWidth)),
+                    onVerticalDragUpdate: (d) =>
+                        _onVerticalDragUpdate(d, box.maxHeight),
+                    onVerticalDragEnd: (_) => _onVerticalDragEnd(),
+                    onVerticalDragCancel: _onVerticalDragEnd,
                     child: Center(
                       child: AspectRatio(
                         aspectRatio: ctrl!.value.aspectRatio > 0
@@ -479,7 +578,35 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
                   ),
                 ),
 
-              // 顶部浮层控制条（返回 / 标题 / 外部打开 / 保存）
+              // 左/右竖滑亮度与音量百分比 HUD
+              if (_verticalHudLabel != null &&
+                  _verticalHudValue != null &&
+                  !_inPipMode)
+                Center(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 12,
+                    ),
+                    decoration: ShapeDecoration(
+                      color: const Color(0xBB000000),
+                      shape: AppShape.all(context.corner(AppCorner.md)),
+                    ),
+                    child: Text(
+                      '$_verticalHudLabel ${(_verticalHudValue! * 100).round()}%',
+                      style: AppTextStyle.headline
+                          .of(context)
+                          .toTabular
+                          .copyWith(
+                            color: const Color(0xFFFFFFFF),
+                            fontWeight: FontWeight.w600,
+                          ),
+                    ),
+                  ),
+                ),
+
+              // 顶部浮层控制条（返回 / 标题 / 外部打开 / 画中画 / 保存）
+              if (!_inPipMode)
               Positioned(
                 left: 12,
                 right: 12,
@@ -528,6 +655,14 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
                           ),
                           const SizedBox(width: 8),
                         ],
+                        if (_pipSupported) ...[
+                          _OverlayIconPill(
+                            glyph: FrostedGlyphs.tablet,
+                            tooltip: '画中画小窗',
+                            onPressed: () => unawaited(_enterPip()),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
                         _OverlayIconPill(
                           glyph: FrostedGlyphs.download,
                           tooltip: '保存视频',
@@ -541,7 +676,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
               ),
 
               // 底部浮层控制栏
-              if (!_loading && _error == null && ctrl != null)
+              if (!_loading && _error == null && ctrl != null && !_inPipMode)
                 Positioned(
                   left: 12,
                   right: 12,

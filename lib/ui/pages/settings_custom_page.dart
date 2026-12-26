@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../../data/settings.dart';
 import '../widgets/common.dart';
+import '../widgets/segmented_capsule.dart';
 
 /// 自定义显示设置页。
 class SettingsCustomPage extends StatelessWidget {
@@ -66,6 +67,21 @@ class SettingsCustomPage extends StatelessWidget {
                 ),
               ),
             ],
+          ),
+          const FrostedSectionTitle('信息流预览图大小'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: FrostedCard(
+              child: FrostedSegmentedControl<FeedImageSize>(
+                value: settings.feedImageSize,
+                onChanged: settings.setFeedImageSize,
+                segments: const [
+                  (FeedImageSize.compact, '紧凑'),
+                  (FeedImageSize.standard, '标准'),
+                  (FeedImageSize.large, '大图'),
+                ],
+              ),
+            ),
           ),
           const FrostedSectionTitle('内容精简'),
           FrostedSettingsGroup(

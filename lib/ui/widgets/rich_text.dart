@@ -2,9 +2,12 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
+import 'package:provider/provider.dart';
 
 import '../../core/emoticons.dart';
 import '../../core/html_text.dart';
+import '../../core/smart_links.dart';
+import '../../data/settings.dart';
 import '../../data/voice_player.dart';
 import '../image_fit.dart';
 import 'glyphs.dart';
@@ -200,6 +203,7 @@ class _InlineRichTextState extends State<_InlineRichText> {
     TextStyle style,
     Color accent,
     double emoSize,
+    bool smartLinks,
     Object? link,
     Object? at,
   })?
@@ -230,18 +234,27 @@ class _InlineRichTextState extends State<_InlineRichText> {
   Widget build(BuildContext context) {
     final accent = widget.linkColor ?? context.colorScheme.primary;
     final emoSize = (widget.style.fontSize ?? 16.0) * 1.25;
+    var smartLinks = true;
+    try {
+      smartLinks = context.select<FrostedSettings, bool>(
+        (s) => s.smartTextLinks,
+      );
+    } on ProviderNotFoundException {
+      smartLinks = true;
+    }
     final key = (
       nodes: widget.nodes,
       style: widget.style,
       accent: accent,
       emoSize: emoSize,
+      smartLinks: smartLinks,
       link: widget.onLinkTap,
       at: widget.onAtTap,
     );
     if (_spans == null || _spansFor != key) {
       _disposeSpans();
       _spansFor = key;
-      _spans = _buildSpans(accent, emoSize);
+      _spans = _buildSpans(accent, emoSize, smartLinks: smartLinks);
     }
 
     return Text.rich(
@@ -253,13 +266,34 @@ class _InlineRichTextState extends State<_InlineRichText> {
     );
   }
 
-  List<InlineSpan> _buildSpans(Color accent, double emoSize) {
+  List<InlineSpan> _buildSpans(
+    Color accent,
+    double emoSize, {
+    required bool smartLinks,
+  }) {
     final spans = <InlineSpan>[];
 
     for (final node in widget.nodes) {
       switch (node) {
         case RichTextNode(:final text):
-          spans.add(TextSpan(text: text));
+          if (smartLinks && widget.onLinkTap != null) {
+            final parts = splitSmartText(text);
+            for (final part in parts) {
+              if (part.kind == SmartLinkKind.plainText) {
+                spans.add(TextSpan(text: part.text));
+              } else {
+                spans.add(
+                  TextSpan(
+                    text: part.text,
+                    style: widget.style.copyWith(color: accent),
+                    recognizer: _makeTap(() => widget.onLinkTap!(part.url)),
+                  ),
+                );
+              }
+            }
+          } else {
+            spans.add(TextSpan(text: text));
+          }
         case RichLinkNode(:final label, :final url):
           spans.add(
             TextSpan(
@@ -582,11 +616,13 @@ class TiebaImageGrid extends StatelessWidget {
     super.key,
     required this.images,
     this.maxDisplay = 3,
+    this.imageSize = FeedImageSize.standard,
     this.onTap,
   });
 
   final List<RichImageNode> images;
   final int maxDisplay;
+  final FeedImageSize imageSize;
   final void Function(int index)? onTap;
 
   @override
@@ -602,12 +638,26 @@ class TiebaImageGrid extends StatelessWidget {
       return LayoutBuilder(
         builder: (context, constraints) {
           // 平板上内容列变宽，单图跟着放大；高度上限按放大的倍数一起放宽。
-          // 可用宽度不超过 320 时，尺寸与改造前逐像素一致。
-          final size = gridSingleImageSize(
+          // 标准档且可用宽度不超过 320 时，尺寸与改造前逐像素一致。
+          final base = gridSingleImageSize(
             availableWidth: constraints.maxWidth,
             aspect: aspect,
             maxContentWidth: mediaMaxWidthFor(constraints.maxWidth),
           );
+          final size = switch (imageSize) {
+            FeedImageSize.compact => (
+              width: (base.width * 0.68).clamp(112.0, constraints.maxWidth),
+              height: (base.height * 0.68).clamp(80.0, 152.0),
+            ),
+            FeedImageSize.standard => base,
+            FeedImageSize.large => (
+              width: mediaMaxWidthFor(constraints.maxWidth),
+              height: (mediaMaxWidthFor(constraints.maxWidth) / aspect).clamp(
+                140.0,
+                380.0,
+              ),
+            ),
+          };
           return PressScale(
             scale: 0.97,
             child: GestureDetector(
@@ -632,8 +682,19 @@ class TiebaImageGrid extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         const gap = 6.0;
-        final itemW = (constraints.maxWidth - gap * (cols - 1)) / cols;
-        final itemH = cols == 2 ? itemW * 0.78 : itemW;
+        final gridMaxWidth = imageSize == FeedImageSize.compact
+            ? constraints.maxWidth * 0.72
+            : constraints.maxWidth;
+        final itemW = (gridMaxWidth - gap * (cols - 1)) / cols;
+        final heightRatio = switch ((imageSize, cols)) {
+          (FeedImageSize.compact, 2) => 0.72,
+          (FeedImageSize.compact, _) => 0.85,
+          (FeedImageSize.large, 2) => 0.95,
+          (FeedImageSize.large, _) => 1.15,
+          (_, 2) => 0.78,
+          _ => 1.0,
+        };
+        final itemH = itemW * heightRatio;
         return Wrap(
           spacing: gap,
           runSpacing: gap,

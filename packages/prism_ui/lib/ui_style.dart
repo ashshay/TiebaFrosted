@@ -1,4 +1,5 @@
 import 'package:flutter/widgets.dart';
+import 'package:prism_ui/m3_glass.dart';
 
 /// MD Glass 2.0 双设计语言体系的视觉风格枚举。
 ///
@@ -30,7 +31,7 @@ enum M3ContrastLevel {
   };
 }
 
-/// 将 MD Glass 2.0 的当前风格、对比度档位与 AMOLED 纯黑状态向下传播至整棵子树。
+/// 将 MD Glass 2.0 的当前风格、对比度档位、AMOLED 纯黑与 M3 毛玻璃状态向下传播至整棵子树。
 ///
 /// 缺省未挂载时默认回退到 [UiStyle.prism]，保证既有单测与旧宿主行为零改变。
 class UiStyleScope extends InheritedWidget {
@@ -39,12 +40,18 @@ class UiStyleScope extends InheritedWidget {
     required this.style,
     this.contrastLevel = M3ContrastLevel.standard,
     this.pureBlack = false,
+    this.m3Glass = M3GlassConfig.subtle,
+    this.m3DockLayout = M3DockLayout.fixed,
+    this.hasBackdrop = false,
     required super.child,
   });
 
   final UiStyle style;
   final M3ContrastLevel contrastLevel;
   final bool pureBlack;
+  final M3GlassConfig m3Glass;
+  final M3DockLayout m3DockLayout;
+  final bool hasBackdrop;
 
   static UiStyleScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<UiStyleScope>();
@@ -58,11 +65,23 @@ class UiStyleScope extends InheritedWidget {
   static bool pureBlackOf(BuildContext context) =>
       maybeOf(context)?.pureBlack ?? false;
 
+  static M3GlassConfig m3GlassOf(BuildContext context) =>
+      maybeOf(context)?.m3Glass ?? M3GlassConfig.subtle;
+
+  static M3DockLayout m3DockLayoutOf(BuildContext context) =>
+      maybeOf(context)?.m3DockLayout ?? M3DockLayout.fixed;
+
+  static bool hasBackdropOf(BuildContext context) =>
+      maybeOf(context)?.hasBackdrop ?? false;
+
   @override
   bool updateShouldNotify(UiStyleScope oldWidget) =>
       style != oldWidget.style ||
       contrastLevel != oldWidget.contrastLevel ||
-      pureBlack != oldWidget.pureBlack;
+      pureBlack != oldWidget.pureBlack ||
+      m3Glass != oldWidget.m3Glass ||
+      m3DockLayout != oldWidget.m3DockLayout ||
+      hasBackdrop != oldWidget.hasBackdrop;
 }
 
 extension UiStyleContext on BuildContext {
@@ -73,4 +92,12 @@ extension UiStyleContext on BuildContext {
   M3ContrastLevel get contrastLevel => UiStyleScope.contrastOf(this);
 
   bool get isPureBlack => UiStyleScope.pureBlackOf(this);
+
+  M3GlassConfig get m3Glass => UiStyleScope.m3GlassOf(this);
+
+  M3DockLayout get m3DockLayout => UiStyleScope.m3DockLayoutOf(this);
+
+  bool get hasBackdrop => UiStyleScope.hasBackdropOf(this);
+
+  bool get isM3GlassOn => isM3 && m3Glass.isEnabled;
 }

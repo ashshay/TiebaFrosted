@@ -13,7 +13,9 @@ import '../../data/store.dart';
 import '../../data/tab_cache.dart';
 import '../avatar_actions.dart';
 import '../chrome.dart';
+import '../nav.dart';
 import '../routes.dart';
+import 'offline_threads_page.dart';
 import '../theme.dart';
 import '../widgets/avatar_palette.dart';
 import '../widgets/common.dart';
@@ -191,6 +193,9 @@ class _MePageState extends State<MePage> {
     final topInset = MediaQuery.paddingOf(context).top;
     final dockInset = shellBottomInset(context);
     final scheme = context.colorScheme;
+    final incognitoMode = context.select<FrostedSettings, bool>(
+      (s) => s.incognitoMode,
+    );
 
     _syncAvatarSeed(avatar);
     final palette = AvatarPalette.fromSeed(
@@ -297,6 +302,11 @@ class _MePageState extends State<MePage> {
                           ],
                         ),
                       ),
+                      if (incognitoMode)
+                        const Padding(
+                          padding: EdgeInsets.fromLTRB(14, 10, 14, 0),
+                          child: _IncognitoBanner(),
+                        ),
                       if (_loading && user == null)
                         const Padding(
                           padding: EdgeInsets.symmetric(vertical: 8),
@@ -335,12 +345,26 @@ class _MePageState extends State<MePage> {
                               size: 19,
                             ),
                             title: const Text('草稿箱'),
-                            subtitle: const Text('发帖、回帖与私信自动暂存'),
                             trailing: const GlyphIcon(
                               Glyphs.chevronForward,
                               size: 16,
                             ),
                             onPressed: () => openDrafts(context),
+                          ),
+                          FrostedListRow(
+                            leading: const GlyphIcon(
+                              FrostedGlyphs.download,
+                              size: 19,
+                            ),
+                            title: const Text('离线缓存'),
+                            trailing: const GlyphIcon(
+                              Glyphs.chevronForward,
+                              size: 16,
+                            ),
+                            onPressed: () => pushPage(
+                              context,
+                              const OfflineThreadsPage(),
+                            ),
                           ),
                           FrostedListRow(
                             leading: const GlyphIcon(
@@ -563,6 +587,11 @@ class _MePageState extends State<MePage> {
                                     ],
                                   ),
                                 ),
+                                if (incognitoMode)
+                                  const Padding(
+                                    padding: EdgeInsets.only(top: 10),
+                                    child: _IncognitoBanner(),
+                                  ),
                                 if (_loading && user == null)
                                   const Padding(
                                     padding: EdgeInsets.symmetric(vertical: 8),
@@ -602,12 +631,26 @@ class _MePageState extends State<MePage> {
                                         size: 19,
                                       ),
                                       title: const Text('草稿箱'),
-                                      subtitle: const Text('发帖、回帖与私信自动暂存'),
                                       trailing: const GlyphIcon(
                                         Glyphs.chevronForward,
                                         size: 16,
                                       ),
                                       onPressed: () => openDrafts(context),
+                                    ),
+                                    FrostedListRow(
+                                      leading: const GlyphIcon(
+                                        FrostedGlyphs.download,
+                                        size: 19,
+                                      ),
+                                      title: const Text('离线缓存'),
+                                      trailing: const GlyphIcon(
+                                        Glyphs.chevronForward,
+                                        size: 16,
+                                      ),
+                                      onPressed: () => pushPage(
+                                        context,
+                                        const OfflineThreadsPage(),
+                                      ),
                                     ),
                                     FrostedListRow(
                                       leading: const GlyphIcon(
@@ -874,11 +917,33 @@ class _ProfileCard extends StatelessWidget {
         ],
     );
     if (isM3) {
+      if (context.m3Glass.isFull) {
+        return M3GlassSurface(
+          tier: M3GlassTier.chrome,
+          baseColor: scheme.surfaceContainerHigh,
+          baseAlpha: dark ? 0.78 : 0.80,
+          baseSigma: 16.0,
+          borderRadius: BorderRadius.circular(context.corner(M3Corner.lg)),
+          borderEdges: M3GlassBorderEdges.all,
+          grouped: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+            child: cardContent,
+          ),
+        );
+      }
       return Container(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
         decoration: ShapeDecoration(
           color: scheme.surfaceContainerHigh,
-          shape: styleShape(context, M3Corner.lg),
+          shape: styleShape(
+            context,
+            M3Corner.lg,
+            side: m3ReadingBorderSide(
+              context,
+              fill: scheme.surfaceContainerHigh,
+            ),
+          ),
         ),
         child: cardContent,
       );
@@ -1006,6 +1071,37 @@ class _StatButton extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _IncognitoBanner extends StatelessWidget {
+  const _IncognitoBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    return FrostedCard(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      child: Row(
+        children: [
+          GlyphIcon(FrostedGlyphs.shield, size: 18, color: scheme.primary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '无痕浏览已开启 · 不记录浏览与搜索历史',
+              style: AppTextStyle.footnote
+                  .of(context)
+                  .copyWith(color: scheme.onSurface),
+            ),
+          ),
+          TextButton(
+            onPressed: () =>
+                context.read<FrostedSettings>().setIncognitoMode(false),
+            child: const Text('关闭'),
+          ),
+        ],
       ),
     );
   }

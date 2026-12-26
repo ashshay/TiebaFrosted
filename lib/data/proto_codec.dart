@@ -231,11 +231,15 @@ abstract final class TiebaProtoCodec {
     TiebaThread thread = const TiebaThread(id: 0);
     final usersById = <int, TiebaUser>{};
     TiebaPost? firstFloorPost;
+    TiebaUser? currentUser;
     final sortOptions = <TiebaSortOption>[];
     int sortType = 0;
 
     ProtoReader(data).forEachField((tag, wire, r) {
       switch (tag) {
+        case 1: // user (current logged-in user in this forum)
+          currentUser = _decodeUser(r.readSubReader());
+          return true;
         case 2: // forum (SimpleForum)
           forum = _decodeSimpleForum(r.readSubReader());
           return true;
@@ -289,7 +293,16 @@ abstract final class TiebaProtoCodec {
         for (final s in p.subPosts)
           s.copyWith(author: resolveAuthor(s.author, s.authorId)),
       ];
-      return p.copyWith(author: resolvedAuthor, subPosts: resolvedSubs);
+      final clearOrigin = _shouldClearPostOrigin(
+        p.originThread,
+        thread: thread,
+        floor: p.floor,
+      );
+      return p.copyWith(
+        author: resolvedAuthor,
+        subPosts: resolvedSubs,
+        clearOriginThread: clearOrigin,
+      );
     }
 
     final hydratedPosts = [for (final p in posts) hydratePost(p)];
@@ -320,6 +333,7 @@ abstract final class TiebaProtoCodec {
       sortType: sortType,
       tbs: tbs,
       hasFloor: hasFloor,
+      currentUser: currentUser,
     );
   }
 
@@ -396,9 +410,18 @@ abstract final class TiebaProtoCodec {
       }
     });
 
+    final resolvedPost = post != null &&
+            _shouldClearPostOrigin(
+              post!.originThread,
+              thread: thread,
+              floor: post!.floor,
+            )
+        ? post!.copyWith(clearOriginThread: true)
+        : post;
+
     return SubPostsPageResult(
       page: page,
-      post: post,
+      post: resolvedPost,
       subPosts: subPosts,
       thread: thread,
       forum: forum,
@@ -464,9 +487,13 @@ abstract final class TiebaProtoCodec {
     final usersById = <int, TiebaUser>{};
     final tabs = <ForumTab>[];
     final navTabs = <ForumTab>[];
+    TiebaUser? currentUser;
 
     ProtoReader(data).forEachField((tag, wire, r) {
       switch (tag) {
+        case 1: // user (current logged-in user in this forum)
+          currentUser = _decodeUser(r.readSubReader());
+          return true;
         case 2: // ForumInfo
           forum = _decodeForumInfo(r.readSubReader());
           return true;
@@ -522,6 +549,7 @@ abstract final class TiebaProtoCodec {
       tabs: tabs,
       navTabs: navTabs,
       tbs: tbs,
+      currentUser: currentUser,
     );
   }
 
@@ -1433,6 +1461,9 @@ abstract final class TiebaProtoCodec {
     int? quotePostId,
     int? subPostId,
     int? replyUid,
+    String vcode = '',
+    String vcodeMd5 = '',
+    String vcodeType = '',
   }) {
     final w = ProtoWriter();
     w.writeMessage(
@@ -1453,6 +1484,9 @@ abstract final class TiebaProtoCodec {
     w.writeString(8, '0'); // is_feedback
     w.writeString(9, '0'); // takephoto_num
     w.writeString(10, '0'); // entrance_type
+    if (vcode.isNotEmpty) w.writeString(13, vcode);
+    if (vcodeMd5.isNotEmpty) w.writeString(14, vcodeMd5);
+    if (vcodeType.isNotEmpty) w.writeString(15, vcodeType);
     w.writeString(16, '12'); // vcode_tag
     w.writeString(18, '1'); // new_vcode
     w.writeString(19, content);
@@ -1497,6 +1531,9 @@ abstract final class TiebaProtoCodec {
     required String stoken,
     String zid = '',
     String nameShow = '',
+    String vcode = '',
+    String vcodeMd5 = '',
+    String vcodeType = '',
   }) {
     final w = ProtoWriter();
     w.writeMessage(
@@ -1517,6 +1554,9 @@ abstract final class TiebaProtoCodec {
     w.writeString(8, '0'); // is_feedback
     w.writeString(9, '0'); // takephoto_num
     w.writeString(10, '0'); // entrance_type
+    if (vcode.isNotEmpty) w.writeString(13, vcode);
+    if (vcodeMd5.isNotEmpty) w.writeString(14, vcodeMd5);
+    if (vcodeType.isNotEmpty) w.writeString(15, vcodeType);
     w.writeString(16, '12'); // vcode_tag
     w.writeString(18, '1'); // new_vcode
     w.writeString(19, content);
@@ -1530,6 +1570,154 @@ abstract final class TiebaProtoCodec {
     w.writeInt32(80, 0, emitZero: true);
     w.writeInt32(87, 0, emitZero: true);
     return _wrapRequestData(w.toBytes());
+  }
+
+  /// 解析 `AddPostResponseData` / `AddThreadResponseData` 中的风控验证码信息。
+  ///
+  /// 若服务端返回了验证码挑战（`PostAntiInfo` tag 14 或 `VcodeInfo` tag 17），
+  /// 即使信封 `Error` 非零也会优先返回 [TiebaCaptchaChallenge]，交由上层弹窗闭环；
+  /// 否则若信封 `Error` 非零则照常抛出 [TiebaApiException]。
+  static TiebaCaptchaChallenge? parseAddResponseForCaptcha(Uint8List rawBytes) {
+    int errCode = 0;
+    String errMsg = '';
+    String userMsg = '';
+    Uint8List data = Uint8List(0);
+
+    ProtoReader(rawBytes).forEachField((tag, wire, r) {
+      if (tag == 1 && wire == WireType.lengthDelimited) {
+        r.readSubReader().forEachField((et, ew, er) {
+          if (et == 1 && ew == WireType.varint) {
+            errCode = er.readInt32();
+            return true;
+          }
+          if (et == 2 && ew == WireType.lengthDelimited) {
+            errMsg = er.readString();
+            return true;
+          }
+          if (et == 3 && ew == WireType.lengthDelimited) {
+            userMsg = er.readString();
+            return true;
+          }
+          return false;
+        });
+        return true;
+      }
+      if (tag == 2 && wire == WireType.lengthDelimited) {
+        data = r.readBytes();
+        return true;
+      }
+      return false;
+    });
+
+    final msg = userMsg.isNotEmpty ? userMsg : errMsg;
+    String needVcode = '';
+    String vcodeMd5 = '';
+    String vcodeType = '';
+    String vcodePicUrl = '';
+    String textImg = '';
+    String slideImg = '';
+    String endpoint = '';
+    String slideEndpoint = '';
+
+    void decodeVcodeExtra(ProtoReader r) {
+      r.forEachField((et, ew, er) {
+        if (ew != WireType.lengthDelimited) return false;
+        switch (et) {
+          case 1:
+            if (textImg.isEmpty) textImg = er.readString();
+            return true;
+          case 2:
+            if (slideImg.isEmpty) slideImg = er.readString();
+            return true;
+          case 3:
+            if (endpoint.isEmpty) endpoint = er.readString();
+            return true;
+          case 5:
+            if (slideEndpoint.isEmpty) slideEndpoint = er.readString();
+            return true;
+          default:
+            return false;
+        }
+      });
+    }
+
+    if (data.isNotEmpty) {
+      ProtoReader(data).forEachField((tag, wire, r) {
+        if (wire != WireType.lengthDelimited) return false;
+        if (tag == 14) {
+          // PostAntiInfo
+          r.readSubReader().forEachField((pt, pw, pr) {
+            if (pw != WireType.lengthDelimited) return false;
+            switch (pt) {
+              case 3:
+                needVcode = pr.readString();
+                return true;
+              case 4:
+                if (vcodeMd5.isEmpty) vcodeMd5 = pr.readString();
+                return true;
+              case 6:
+                if (vcodeType.isEmpty) vcodeType = pr.readString();
+                return true;
+              case 12:
+                if (vcodePicUrl.isEmpty) vcodePicUrl = pr.readString();
+                return true;
+              case 13:
+                decodeVcodeExtra(pr.readSubReader());
+                return true;
+              default:
+                return false;
+            }
+          });
+          return true;
+        }
+        if (tag == 17) {
+          // VcodeInfo
+          r.readSubReader().forEachField((vt, vw, vr) {
+            if (vw != WireType.lengthDelimited) return false;
+            switch (vt) {
+              case 1:
+                if (vcodeMd5.isEmpty) vcodeMd5 = vr.readString();
+                return true;
+              case 2:
+                if (vcodePicUrl.isEmpty) vcodePicUrl = vr.readString();
+                return true;
+              case 3:
+                if (vcodeType.isEmpty) vcodeType = vr.readString();
+                return true;
+              case 4:
+                decodeVcodeExtra(vr.readSubReader());
+                return true;
+              default:
+                return false;
+            }
+          });
+          return true;
+        }
+        return false;
+      });
+    }
+
+    final hasCaptcha =
+        needVcode == '1' ||
+        (vcodeMd5.isNotEmpty && vcodePicUrl.isNotEmpty) ||
+        (slideImg.isNotEmpty && endpoint.isNotEmpty);
+    if (hasCaptcha) {
+      return TiebaCaptchaChallenge(
+        vcodeMd5: vcodeMd5,
+        vcodePicUrl: vcodePicUrl,
+        vcodeType: vcodeType,
+        textImg: textImg,
+        slideImg: slideImg,
+        endpoint: endpoint,
+        slideEndpoint: slideEndpoint,
+        message: msg,
+      );
+    }
+
+    if (errCode != 0) {
+      throw TiebaApiException(errCode, msg);
+    }
+    return null;
   }
 
   static Uint8List encodeAddPollPostRequest({
@@ -1668,6 +1856,7 @@ abstract final class TiebaProtoCodec {
     String avatar = '';
     String slogan = '';
     final classifies = <ForumClassify>[];
+    final managerIds = <int>[];
 
     r.forEachField((tag, wire, reader) {
       switch (tag) {
@@ -1730,6 +1919,16 @@ abstract final class TiebaProtoCodec {
             return false;
           });
           return true;
+        case 17: // repeated Manager managers
+          reader.readSubReader().forEachField((mt, mw, mr) {
+            if (mt == 1 && mw == WireType.varint) {
+              final mid = mr.readInt64();
+              if (mid > 0 && !managerIds.contains(mid)) managerIds.add(mid);
+              return true;
+            }
+            return false;
+          });
+          return true;
         case 21: // repeated Classify good_classify
           String cname = '';
           int cid = 0;
@@ -1778,6 +1977,7 @@ abstract final class TiebaProtoCodec {
       contSignNum: contSignNum,
       signRank: signRank,
       goodClassifies: classifies,
+      managerIds: managerIds,
     );
   }
 
@@ -2319,6 +2519,139 @@ abstract final class TiebaProtoCodec {
     }
   }
 
+  static TiebaOriginThread _decodeOriginThreadInfo(ProtoReader r) {
+    String title = '';
+    final images = <RichImageNode>[];
+    final absTextBuf = StringBuffer();
+    String fname = '';
+    String tid = '';
+    int fid = 0;
+    int threadType = 0;
+    bool isDeleted = false;
+    TiebaVideo? video;
+    final content = <TiebaRichNode>[];
+    int replyNum = 0;
+    TiebaUser author = const TiebaUser();
+    TiebaAgree agree = const TiebaAgree();
+    TiebaPoll? poll;
+    int pid = 0;
+
+    r.forEachField((tag, wire, reader) {
+      switch (tag) {
+        case 1:
+          title = reader.readString();
+          return true;
+        case 2:
+          final img = _decodeMedia(reader.readSubReader());
+          if (img != null) images.add(img);
+          return true;
+        case 3: // repeated Abstract _abstract
+          reader.readSubReader().forEachField((at, aw, ar) {
+            if (at == 2) {
+              absTextBuf.write(ar.readString());
+              return true;
+            }
+            return false;
+          });
+          return true;
+        case 4:
+          fname = reader.readString();
+          return true;
+        case 5:
+          tid = reader.readString();
+          return true;
+        case 7:
+          fid = reader.readInt64();
+          return true;
+        case 8:
+          threadType = reader.readInt32();
+          return true;
+        case 9:
+          isDeleted = reader.readInt32() != 0;
+          return true;
+        case 13:
+          video = _decodeVideoInfo(reader.readSubReader());
+          return true;
+        case 14:
+          final n = _decodePbContent(reader.readSubReader());
+          if (n != null) {
+            content.add(n);
+            if (n is RichImageNode && images.isEmpty) images.add(n);
+          }
+          return true;
+        case 16:
+          replyNum = reader.readInt32();
+          return true;
+        case 18:
+          author = _decodeUser(reader.readSubReader());
+          return true;
+        case 19:
+          agree = _decodeAgree(reader.readSubReader());
+          return true;
+        case 21:
+          poll = _decodePollInfo(reader.readSubReader());
+          return true;
+        case 25:
+          pid = reader.readInt64();
+          return true;
+        default:
+          return false;
+      }
+    });
+
+    return TiebaOriginThread(
+      title: title,
+      abstractText: absTextBuf.toString().trim(),
+      content: content,
+      images: images,
+      video: video?.isValid == true ? video : null,
+      poll: poll,
+      forumId: fid,
+      forumName: fname,
+      threadId: tid,
+      postId: pid,
+      threadType: threadType,
+      isDeleted: isDeleted,
+      replyNum: replyNum,
+      author: author,
+      agree: agree,
+    );
+  }
+
+  /// 贴吧服务端会在普通帖上同样填充 `ThreadInfo.origin_thread_info`（存放本帖自身内容），
+  /// 只有 `is_share_thread != 0` 且不指向本帖自身时才是真正的转发原帖。
+  static TiebaOriginThread? _resolveShareOrigin(
+    TiebaOriginThread? raw, {
+    required bool isShareThread,
+    required int selfThreadId,
+  }) {
+    if (!isShareThread || raw == null || !raw.hasAnyInfo) return null;
+    if (raw.effectiveThreadId > 0 &&
+        selfThreadId > 0 &&
+        raw.effectiveThreadId == selfThreadId) {
+      return null;
+    }
+    return raw;
+  }
+
+  /// 过滤非转发主楼及自引用楼层携带的伪 `origin_thread_info`。
+  static bool _shouldClearPostOrigin(
+    TiebaOriginThread? origin, {
+    required TiebaThread? thread,
+    required int floor,
+  }) {
+    if (origin == null) return false;
+    if (!origin.hasAnyInfo) return true;
+    if (floor <= 1 && thread != null && !thread.isShareThread) return true;
+    final selfTid = thread?.effectiveId ?? 0;
+    if (origin.effectiveThreadId > 0 &&
+        selfTid > 0 &&
+        origin.effectiveThreadId == selfTid) {
+      return true;
+    }
+    return false;
+  }
+
   static TiebaThread _decodeThreadInfo(ProtoReader r) {
     int id = 0;
     int threadId = 0;
@@ -2327,6 +2660,7 @@ abstract final class TiebaProtoCodec {
     int viewNum = 0;
     String lastTimeStr = '';
     int lastTimeInt = 0;
+    int threadTypes = 0;
     bool isTop = false;
     bool isGood = false;
     TiebaUser author = const TiebaUser();
@@ -2346,6 +2680,8 @@ abstract final class TiebaProtoCodec {
     final richTitle = <TiebaRichNode>[];
     final richAbstract = <TiebaRichNode>[];
     bool isLive = false;
+    bool isShareThread = false;
+    TiebaOriginThread? rawOriginThread;
     int agreeNum = 0;
     TiebaAgree? agree;
     int shareNum = 0;
@@ -2375,6 +2711,9 @@ abstract final class TiebaProtoCodec {
           return true;
         case 7:
           lastTimeInt = reader.readInt32();
+          return true;
+        case 8:
+          threadTypes = reader.readInt32();
           return true;
         case 9:
           isTop = reader.readInt32() != 0;
@@ -2453,6 +2792,12 @@ abstract final class TiebaProtoCodec {
         case 135:
           shareNum = reader.readInt64();
           return true;
+        case 141:
+          rawOriginThread = _decodeOriginThreadInfo(reader.readSubReader());
+          return true;
+        case 143:
+          isShareThread = reader.readInt32() != 0;
+          return true;
         case 155: // SimpleForum forumInfo
           final sf = _decodeSimpleForum(reader.readSubReader());
           if (forumId == 0) forumId = sf.id;
@@ -2474,10 +2819,17 @@ abstract final class TiebaProtoCodec {
     });
 
     final finalAgree = agree ?? TiebaAgree(agreeNum: agreeNum);
+    final resolvedThreadId = threadId > 0 ? threadId : id;
+    final originThread = _resolveShareOrigin(
+      rawOriginThread,
+      isShareThread: isShareThread,
+      selfThreadId: resolvedThreadId,
+    );
+    final effectiveIsShareThread = isShareThread && originThread != null;
 
     return TiebaThread(
       id: id,
-      threadId: threadId > 0 ? threadId : id,
+      threadId: resolvedThreadId,
       title: title,
       abstractText: absTextBuf.toString().trim(),
       richTitle: richTitle,
@@ -2499,6 +2851,7 @@ abstract final class TiebaProtoCodec {
       createTime: createTime,
       lastTimeInt: lastTimeInt,
       lastTimeStr: lastTimeStr,
+      threadTypes: threadTypes,
       isTop: isTop,
       isGood: isGood,
       isNoTitle: isNoTitle,
@@ -2506,6 +2859,8 @@ abstract final class TiebaProtoCodec {
       pids: pids,
       collectStatus: collectStatus,
       isLive: isLive,
+      isShareThread: effectiveIsShareThread,
+      originThread: originThread,
       hotNum: hotNum,
     );
   }
@@ -2566,8 +2921,10 @@ abstract final class TiebaProtoCodec {
     TiebaUser author = const TiebaUser();
     TiebaAgree agree = const TiebaAgree();
     bool isHotPost = false;
+    bool isTopAgreePost = false;
     bool isFold = false;
     String foldTip = '';
+    TiebaOriginThread? originThread;
 
     r.forEachField((tag, wire, reader) {
       switch (tag) {
@@ -2611,11 +2968,18 @@ abstract final class TiebaProtoCodec {
         case 37:
           agree = _decodeAgree(reader.readSubReader());
           return true;
+        case 42:
+          final decoded = _decodeOriginThreadInfo(reader.readSubReader());
+          if (decoded.hasAnyInfo) originThread = decoded;
+          return true;
         case 43:
           isFold = reader.readInt32() != 0;
           return true;
         case 44:
           foldTip = reader.readString();
+          return true;
+        case 45:
+          isTopAgreePost = reader.readInt32() != 0;
           return true;
         default:
           return false;
@@ -2636,6 +3000,8 @@ abstract final class TiebaProtoCodec {
       isFold: isFold,
       foldTip: foldTip,
       isHotPost: isHotPost,
+      isTopAgreePost: isTopAgreePost,
+      originThread: originThread,
     );
   }
 

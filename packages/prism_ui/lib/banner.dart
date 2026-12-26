@@ -10,6 +10,7 @@ import 'package:prism_ui/app_corners.dart';
 import 'package:prism_ui/context.dart';
 import 'package:prism_ui/inherited.dart';
 import 'package:prism_ui/liquid_glass.dart';
+import 'package:prism_ui/m3_glass.dart';
 import 'package:prism_ui/motion.dart';
 import 'package:prism_ui/press_region.dart';
 import 'package:prism_ui/shape.dart';
@@ -739,6 +740,64 @@ class _M3Snackbar extends StatelessWidget {
       BannerLevel.error => scheme.error,
       _ => scheme.inversePrimary,
     };
+    final snackContent = Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 12, 12),
+      child: Row(
+        mainAxisSize: MainAxisSize.max,
+        children: [
+          Expanded(
+            child: Text(
+              message.text,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: AppTextStyle.subheadline.of(context).copyWith(color: fg),
+            ),
+          ),
+          if (message.actionLabel != null && message.onAction != null) ...[
+            const SizedBox(width: 8),
+            PressRegion(
+              onTap: () {
+                onDismiss();
+                message.onAction!();
+              },
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(M3Corner.xs),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: Text(
+                  message.actionLabel!,
+                  style: AppTextStyle.footnote
+                      .of(context, emphasized: true)
+                      .copyWith(color: actionFg),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+    final snackSurface = context.isM3GlassOn
+        ? M3GlassSurface(
+            tier: M3GlassTier.snackbar,
+            baseColor: bg,
+            baseAlpha: 0.88,
+            baseSigma: 14.0,
+            borderRadius: BorderRadius.circular(M3Corner.xs),
+            borderEdges: M3GlassBorderEdges.all,
+            grouped: false,
+            elevation: 6,
+            enableSheen: false,
+            child: snackContent,
+          )
+        : Surface(
+            color: bg,
+            elevation: 6,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(M3Corner.xs),
+            ),
+            child: snackContent,
+          );
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 560, minHeight: 48),
@@ -761,56 +820,7 @@ class _M3Snackbar extends StatelessWidget {
               onDismiss();
               message.onTap?.call();
             },
-            child: Surface(
-              color: bg,
-              elevation: 6,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(M3Corner.xs),
-              ),
-              child: Padding(
-                padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 12, 12),
-                child: Row(
-                  mainAxisSize: MainAxisSize.max,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        message.text,
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTextStyle.subheadline
-                            .of(context)
-                            .copyWith(color: fg),
-                      ),
-                    ),
-                    if (message.actionLabel != null &&
-                        message.onAction != null) ...[
-                      const SizedBox(width: 8),
-                      PressRegion(
-                        onTap: () {
-                          onDismiss();
-                          message.onAction!();
-                        },
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(M3Corner.xs),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          child: Text(
-                            message.actionLabel!,
-                            style: AppTextStyle.footnote
-                                .of(context, emphasized: true)
-                                .copyWith(color: actionFg),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
+            child: snackSurface,
           ),
         ),
       ),

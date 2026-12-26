@@ -15,6 +15,7 @@ import 'package:prism_ui/color.dart';
 import 'package:prism_ui/context.dart';
 import 'package:prism_ui/divider.dart';
 import 'package:prism_ui/icons/icons.dart';
+import 'package:prism_ui/m3_glass.dart';
 import 'package:prism_ui/metrics.dart';
 import 'package:prism_ui/motion.dart';
 import 'package:prism_ui/predictive_back.dart';
@@ -24,6 +25,7 @@ import 'package:prism_ui/shape.dart';
 import 'package:prism_ui/surface.dart';
 import 'package:prism_ui/theme_data.dart';
 import 'package:prism_ui/typography.dart';
+import 'package:prism_ui/ui_style.dart';
 
 import 'goo.dart';
 import 'liquid_glass.dart';
@@ -2591,11 +2593,14 @@ class _PopupMenuState extends State<PopupMenu>
     final receding = depth > 0;
     final step = receding ? null : level.step;
     final colorScheme = context.colorScheme;
-    final glass = LiquidGlassScope.of(context)
+    final useM3Glass = context.isM3 && context.isM3GlassOn;
+    final glass = !useM3Glass && LiquidGlassScope.of(context)
         ? LiquidGlassStyle.menu(colorScheme)
         : null;
     final rim = glass == null ? null : LiquidGlassRim.menu(colorScheme);
-    final fill = SurfaceLevel.floatingOf(colorScheme).colorOf(colorScheme);
+    final fill = useM3Glass
+        ? const Color(0x00000000)
+        : SurfaceLevel.floatingOf(colorScheme).colorOf(colorScheme);
     // A card behind a sub menu takes a tap as one outside that sub menu.
     return GestureDetector(
       excludeFromSemantics: true,
@@ -2621,6 +2626,22 @@ class _PopupMenuState extends State<PopupMenu>
                     ? 1.0
                     : settled;
                 final bare = _platter?.value ?? false;
+                final menuContent = ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minWidth: lerpDouble(
+                      level.fromWidth,
+                      level.minWidth,
+                      width,
+                    )!,
+                    maxWidth: lerpDouble(
+                      level.fromWidth,
+                      level.maxWidth,
+                      width,
+                    )!,
+                    maxHeight: _maxHeightOf(context, level),
+                  ),
+                  child: child,
+                );
                 return Opacity(
                   opacity: receding && bare ? 0 : 1,
                   child: Transform(
@@ -2648,22 +2669,22 @@ class _PopupMenuState extends State<PopupMenu>
                           ? rim
                           : rim?.scale(_glassSpan.transform(unfold)),
                       bare: bare,
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          minWidth: lerpDouble(
-                            level.fromWidth,
-                            level.minWidth,
-                            width,
-                          )!,
-                          maxWidth: lerpDouble(
-                            level.fromWidth,
-                            level.maxWidth,
-                            width,
-                          )!,
-                          maxHeight: _maxHeightOf(context, level),
-                        ),
-                        child: child,
-                      ),
+                      child: useM3Glass && !bare
+                          ? M3GlassSurface(
+                              tier: M3GlassTier.overlay,
+                              baseAlpha:
+                                  colorScheme.brightness == Brightness.dark
+                                      ? 0.78
+                                      : 0.76,
+                              baseSigma: 22.0,
+                              borderRadius: BorderRadius.circular(_cardRadius),
+                              borderEdges: M3GlassBorderEdges.none,
+                              grouped: false,
+                              enableSheen: false,
+                              animate: false,
+                              child: menuContent,
+                            )
+                          : menuContent,
                     ),
                   ),
                 );

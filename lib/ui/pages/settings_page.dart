@@ -12,14 +12,86 @@ import '../../data/settings.dart';
 import '../../data/store.dart';
 import '../../data/updater.dart';
 import '../routes.dart';
+import '../settings_index.dart';
 import '../widgets/common.dart';
 import '../widgets/glyphs.dart';
 import '../widgets/profile_header.dart';
 import '../widgets/update_dialog.dart';
 
-/// 设置总入口页（prism 分组列表）。
-class SettingsPage extends StatelessWidget {
+/// 设置总入口页（prism 分组列表 + 关键词/拼音首字母搜索直达）。
+class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  final TextEditingController _search = TextEditingController();
+  bool _searching = false;
+  String _query = '';
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _closeSearch() {
+    _search.clear();
+    setState(() {
+      _searching = false;
+      _query = '';
+    });
+  }
+
+  List<Widget> _buildSearchResults(BuildContext context, ColorScheme scheme) {
+    final hits = searchSettingsIndex(_query);
+    if (_query.trim().isEmpty) {
+      return [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 28),
+          child: Text(
+            '支持中文、别名或拼音首字母搜索，如「行距 / hj」「无痕 / wh」「备份 / bf」「IP」「签到 / qd」。',
+            style: AppTextStyle.footnote
+                .of(context)
+                .copyWith(color: scheme.onSurfaceVariant),
+          ),
+        ),
+      ];
+    }
+    if (hits.isEmpty) {
+      return const [
+        Padding(
+          padding: EdgeInsets.symmetric(vertical: 42),
+          child: FrostedEmpty(
+            title: '没有匹配的设置项',
+            message: '换个关键词或拼音首字母试试',
+            icon: FrostedGlyphs.search,
+          ),
+        ),
+      ];
+    }
+    return [
+      FrostedSectionTitle('匹配结果（${hits.length} 项）'),
+      FrostedSettingsGroup(
+        children: [
+          for (final entry in hits)
+            FrostedListRow(
+              leading: FrostedTag(label: entry.section),
+              title: Text(entry.title),
+              subtitle: Text(
+                entry.subtitle,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+              onPressed: () => entry.onOpen(context),
+            ),
+        ],
+      ),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -40,7 +112,9 @@ class SettingsPage extends StatelessWidget {
     };
 
     final isM3 = context.isM3;
-    final bodyChildren = <Widget>[
+    final bodyChildren = _searching
+        ? _buildSearchResults(context, scheme)
+        : <Widget>[
           const FrostedSectionTitle('界面与外观'),
           FrostedSettingsGroup(
             children: [
@@ -343,16 +417,46 @@ class SettingsPage extends StatelessWidget {
           ),
         ];
 
+    final searchActions = _searching
+        ? [
+            TextButton(
+              onPressed: _closeSearch,
+              child: const Text('取消'),
+            ),
+          ]
+        : [
+            IconButton(
+              key: const ValueKey('settings-search-button'),
+              onPressed: () => setState(() => _searching = true),
+              tooltip: '搜索设置',
+              icon: const GlyphIcon(FrostedGlyphs.search, size: 20),
+            ),
+          ];
+
     if (isM3) {
       return PrismScaffold(
         bar: const ZeroAppBar(),
         body: CustomScrollView(
           slivers: [
-            const M3CollapsingAppBarSliver(
+            M3CollapsingAppBarSliver(
               title: '设置',
-              leading: FrostedBackButton(),
+              leading: const FrostedBackButton(),
               size: M3AppBarSize.medium,
+              actions: searchActions,
             ),
+            if (_searching)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
+                  child: SearchField(
+                    controller: _search,
+                    autofocus: true,
+                    hintText: '搜索设置项 / 拼音首字母',
+                    onChanged: (v) => setState(() => _query = v),
+                    onSubmitted: () => setState(() => _query = _search.text),
+                  ),
+                ),
+              ),
             SliverPadding(
               padding: EdgeInsets.only(
                 top: 4,
@@ -367,6 +471,16 @@ class SettingsPage extends StatelessWidget {
 
     return FrostedPage(
       title: '设置',
+      titleWidget: _searching
+          ? SearchField(
+              controller: _search,
+              autofocus: true,
+              hintText: '搜索设置项 / 拼音首字母',
+              onChanged: (v) => setState(() => _query = v),
+              onSubmitted: () => setState(() => _query = _search.text),
+            )
+          : null,
+      actions: searchActions,
       body: ListView(
         padding: EdgeInsets.only(
           top: pageTopInset(context) + 4,

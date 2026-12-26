@@ -19,6 +19,7 @@ import '../../data/repo.dart';
 import '../../data/settings.dart';
 import '../routes.dart';
 import 'at_mention_picker.dart';
+import 'captcha_dialog.dart';
 import 'common.dart';
 import 'emoji_panel.dart';
 import 'frosted_half_sheet.dart';
@@ -336,6 +337,21 @@ class _ReplySheetState extends State<ReplySheet>
     _insertTextAtCursor(emo.insertText);
   }
 
+  void _selectSticker(CustomStickerRecord sticker) {
+    if (_images.length >= 9) {
+      showFrostedToast(context, '最多添加 9 张图片');
+      return;
+    }
+    final file = File(sticker.filePath);
+    if (!file.existsSync()) {
+      showFrostedToast(context, '表情文件已缺失', level: BannerLevel.error);
+      return;
+    }
+    Haptics.selectionClick();
+    setState(() => _images.add(file));
+    showFrostedToast(context, '已加入待发送图片（${_images.length}/9）');
+  }
+
   Future<void> _pickAtMention() async {
     final name = await showAtMentionPicker(
       context,
@@ -402,16 +418,47 @@ class _ReplySheetState extends State<ReplySheet>
       }
 
       if (mounted) setState(() => _statusText = '提交中...');
-      await repo.reply(
-        forumId: widget.forumId,
-        forumName: widget.forumName,
-        threadId: widget.threadId,
-        content: buffer.toString(),
-        quotePostId: widget.quotePostId,
-        subPostId: widget.subPostId,
-        replyUid: widget.replyUid,
-        tbsOverride: widget.tbs,
-      );
+      final finalContent = buffer.toString();
+      var vcode = '';
+      var vcodeMd5 = '';
+      var vcodeType = '';
+      while (true) {
+        try {
+          await repo.reply(
+            forumId: widget.forumId,
+            forumName: widget.forumName,
+            threadId: widget.threadId,
+            content: finalContent,
+            quotePostId: widget.quotePostId,
+            subPostId: widget.subPostId,
+            replyUid: widget.replyUid,
+            tbsOverride: widget.tbs,
+            vcode: vcode,
+            vcodeMd5: vcodeMd5,
+            vcodeType: vcodeType,
+          );
+          break;
+        } on TiebaCaptchaRequiredException catch (captcha) {
+          if (!mounted) return;
+          final input = await showCaptchaDialog(
+            context,
+            challenge: captcha.challenge,
+          );
+          if (input == null || input.trim().isEmpty || !mounted) {
+            if (mounted) {
+              setState(() {
+                _submitting = false;
+                _statusText = '';
+              });
+            }
+            return;
+          }
+          vcode = input.trim();
+          vcodeMd5 = captcha.challenge.vcodeMd5;
+          vcodeType = captcha.challenge.vcodeType;
+          setState(() => _statusText = '验证并重试提交...');
+        }
+      }
 
       if (!mounted) return;
       _submitted = true;
@@ -840,6 +887,7 @@ class _ReplySheetState extends State<ReplySheet>
                         bottomPadding: bottom,
                         backgroundColor: inputFill,
                         onSelect: _insertEmoji,
+                        onSelectSticker: _selectSticker,
                       ),
                     ),
                   ),

@@ -5,6 +5,8 @@ import 'package:provider/provider.dart';
 
 import '../../core/platform.dart';
 import '../../data/settings.dart';
+import '../nav.dart';
+import '../pages/sticker_manage_page.dart';
 import '../widgets/common.dart';
 import '../widgets/segmented_capsule.dart';
 
@@ -45,7 +47,7 @@ class SettingsHabitPage extends StatelessWidget {
               child: FrostedSegmentedControl<int>(
                 value: settings.defaultSortType,
                 onChanged: settings.setDefaultSortType,
-                segments: const [(0, '最新回复'), (1, '最新发布')],
+                segments: const [(0, '最新回复'), (1, '最新发布'), (2, '吧内热门')],
               ),
             ),
           ),
@@ -222,6 +224,58 @@ class SettingsHabitPage extends StatelessWidget {
                       settings.setPredictiveBack(!settings.predictiveBack),
                 ),
               FrostedListRow(
+                title: const Text('已读帖子标题变灰'),
+                subtitle: const Text('在信息流与吧内列表中弱化已经点开过的帖子标题'),
+                trailing: Switch(
+                  value: settings.dimReadThreads,
+                  onChanged: settings.setDimReadThreads,
+                ),
+                onPressed: () =>
+                    settings.setDimReadThreads(!settings.dimReadThreads),
+              ),
+              FrostedListRow(
+                title: const Text('无痕浏览模式'),
+                subtitle: const Text('开启后不再记录进吧、看帖、阅读进度与搜索历史'),
+                trailing: Switch(
+                  value: settings.incognitoMode,
+                  onChanged: settings.setIncognitoMode,
+                ),
+                onPressed: () =>
+                    settings.setIncognitoMode(!settings.incognitoMode),
+              ),
+              FrostedListRow(
+                title: const Text('收藏进贴默认只看楼主'),
+                subtitle: const Text('从收藏夹打开帖子时默认开启只看楼主（默认关闭）'),
+                trailing: Switch(
+                  value: settings.storeDefaultSeeLz,
+                  onChanged: settings.setStoreDefaultSeeLz,
+                ),
+                onPressed: () => settings.setStoreDefaultSeeLz(
+                  !settings.storeDefaultSeeLz,
+                ),
+              ),
+              FrostedListRow(
+                title: const Text('剪贴板贴吧链接快跳'),
+                subtitle: const Text('切回应用时识别剪贴板里的帖子 / 贴吧 / 用户链接并提示直达'),
+                trailing: Switch(
+                  value: settings.clipboardQuickJump,
+                  onChanged: settings.setClipboardQuickJump,
+                ),
+                onPressed: () => settings.setClipboardQuickJump(
+                  !settings.clipboardQuickJump,
+                ),
+              ),
+              FrostedListRow(
+                title: const Text('智能识别正文外链与 B站 BV/av 号'),
+                subtitle: const Text('将纯文本中的网址及 B站视频号渲染为可点击链接'),
+                trailing: Switch(
+                  value: settings.smartTextLinks,
+                  onChanged: settings.setSmartTextLinks,
+                ),
+                onPressed: () =>
+                    settings.setSmartTextLinks(!settings.smartTextLinks),
+              ),
+              FrostedListRow(
                 title: const Text('底栏「我的」显示头像'),
                 trailing: Switch(
                   value: settings.profileTabAvatar,
@@ -229,6 +283,28 @@ class SettingsHabitPage extends StatelessWidget {
                 ),
                 onPressed: () =>
                     settings.setProfileTabAvatar(!settings.profileTabAvatar),
+              ),
+            ],
+          ),
+          const FrostedSectionTitle('图片上传水印'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: FrostedCard(
+              child: FrostedSegmentedControl<int>(
+                value: settings.picWatermarkType,
+                onChanged: settings.setPicWatermarkType,
+                segments: const [(0, '无水印'), (1, '用户名'), (2, '贴吧名')],
+              ),
+            ),
+          ),
+          const FrostedSectionTitle('自定义表情包'),
+          FrostedSettingsGroup(
+            children: [
+              FrostedListRow(
+                title: const Text('管理本地表情包分组'),
+                subtitle: const Text('从相册批量导入，在回复与私信面板直接选用'),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () => pushPage(context, const StickerManagePage()),
               ),
             ],
           ),

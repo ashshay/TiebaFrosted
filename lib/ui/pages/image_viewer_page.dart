@@ -12,6 +12,7 @@ import '../../data/image_cache.dart';
 import '../../data/media_saver.dart';
 import '../../data/settings.dart';
 import '../image_fit.dart';
+import '../thread_images.dart';
 import '../widgets/common.dart';
 import '../widgets/glyphs.dart';
 import '../widgets/press_scale.dart';
@@ -24,40 +25,33 @@ import '../widgets/remote_image.dart';
 typedef ImageBatchLoader =
     Future<({List<RichImageNode> images, bool hasMore})> Function();
 
-/// 全屏看图页：
-/// - 复用二级缓存，无缝衔接列表缩略图与原图切换（零闪黑）
-/// - 自动预加载相邻页图片
-/// - 双指手势缩放、双击定点平滑缩放、放大后可单指拖动、
-///   深度放大时自动换原图保证细节清晰；未放大时上下拖跟手关闭
-/// - 横滑按传入顺序翻页：帖子详情传的是整条帖子（按楼层）的图片，
-///   楼中楼传的是主楼楼层 + 各条楼中楼的图片
-/// - 滑到末尾时通过 [onLoadMore] 自动把后续楼层的图片接上，不用回帖子翻页
-/// - 放大后平移范围按图片内容夹取：长图竖向按 1.6× 加权、一屏接一屏地看，
-///   铺满宽度时横向锁死防漂移，拖不进上下留白
 class ImageViewerPage extends StatefulWidget {
   const ImageViewerPage({
     super.key,
     required this.images,
+    this.imageMetas = const [],
     this.initialIndex = 0,
     this.hasMore = false,
     this.eagerLoadMore = false,
     this.onLoadMore,
+    this.onLocateFloor,
   });
 
   final List<RichImageNode> images;
+  final List<ViewerImageMeta> imageMetas;
   final int initialIndex;
 
   /// 后面还有没加载进来的图片（帖子 / 楼中楼还有下一页）。
   final bool hasMore;
 
   /// 打开看图页时立刻在后台拉取第一批后续图片（即使当前不在列表末尾）。
-  ///
-  /// 动态页未点进帖子直接看图时，卡片通常只有前几张缩略图；开启此项后可零等待
-  /// 打开点击的那张，同时后台立即补全整条帖子的其余图片，角标与总张数自动更新。
   final bool eagerLoadMore;
 
   /// 滑到末尾时调用，返回新增图片与「还有没有」。
   final ImageBatchLoader? onLoadMore;
+
+  /// 点楼层胶囊时跳回所属楼层。
+  final void Function(int postId, int floor)? onLocateFloor;
 
   @override
   State<ImageViewerPage> createState() => _ImageViewerPageState();
@@ -468,6 +462,11 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
         const FrostedChoice(value: 'save', label: '保存到相册'),
         if (_images.length > 1)
           FrostedChoice(
+            value: 'select_save',
+            label: '多选保存（${_images.length} 张）',
+          ),
+        if (_images.length > 1)
+          FrostedChoice(
             value: 'save_all',
             label: '保存全部图片（${_images.length} 张）',
           ),
@@ -480,6 +479,8 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
     switch (picked) {
       case 'save':
         await _saveCurrent();
+      case 'select_save':
+        await _openMultiSelectSave();
       case 'save_all':
         await _saveAll();
       case 'share':
@@ -495,11 +496,54 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
     }
   }
 
+  ViewerImageMeta? get _currentMeta =>
+      _index >= 0 && _index < widget.imageMetas.length
+      ? widget.imageMetas[_index]
+      : null;
+
+  Future<void> _openMultiSelectSave() async {
+    final pickedIndexes = await showFloatingDialog<List<int>>(
+      context: context,
+      child: _MultiSelectImagesDialog(images: _images),
+    );
+    if (pickedIndexes == null || pickedIndexes.isEmpty || !mounted) return;
+    final saver = context.read<MediaSaver>();
+    setState(() {
+      _savingAll = true;
+      _saveAllDone = 0;
+      _saveAllTotal = pickedIndexes.length;
+    });
+    var okCount = 0;
+    try {
+      for (final idx in pickedIndexes) {
+        if (!mounted || idx < 0 || idx >= _images.length) break;
+        final img = _images[idx];
+        final url = img.originUrl.isNotEmpty ? img.originUrl : img.url;
+        try {
+          await saver.saveImageFromUrl(url);
+          okCount++;
+        } on Object {
+          // 单张失败继续
+        }
+        if (mounted) setState(() => _saveAllDone++);
+      }
+      if (mounted) {
+        showFrostedToast(
+          context,
+          '已保存 $okCount / ${pickedIndexes.length} 张所选图片',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _savingAll = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final top = MediaQuery.paddingOf(context).top;
     final bottom = MediaQuery.paddingOf(context).bottom;
     final current = _current;
+    final meta = _currentMeta;
 
     return ValueListenableBuilder<double>(
       valueListenable: _backdropAlpha,
@@ -602,6 +646,42 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                         ),
                       ),
                       const Spacer(),
+                      if (meta != null && meta.isValid) ...[
+                        PressScale(
+                          scale: 0.94,
+                          enabled: widget.onLocateFloor != null,
+                          child: FrostedTapSurface(
+                            onPressed: widget.onLocateFloor == null
+                                ? null
+                                : () {
+                                    Navigator.of(context).maybePop();
+                                    widget.onLocateFloor!(
+                                      meta.postId,
+                                      meta.floor,
+                                    );
+                                  },
+                            pill: true,
+                            fill: const Color(0x66000000),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
+                              child: Text(
+                                widget.onLocateFloor != null
+                                    ? '${meta.label} ↗'
+                                    : meta.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTextStyle.caption1
+                                    .of(context)
+                                    .copyWith(color: const Color(0xFFFFFFFF)),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 12,
@@ -740,6 +820,120 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _MultiSelectImagesDialog extends StatefulWidget {
+  const _MultiSelectImagesDialog({required this.images});
+
+  final List<RichImageNode> images;
+
+  @override
+  State<_MultiSelectImagesDialog> createState() =>
+      _MultiSelectImagesDialogState();
+}
+
+class _MultiSelectImagesDialogState extends State<_MultiSelectImagesDialog> {
+  final Set<int> _selected = {};
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    final allSelected =
+        widget.images.isNotEmpty && _selected.length == widget.images.length;
+    return AlertDialog(
+      title: '多选保存（已选 ${_selected.length}/${widget.images.length}）',
+      actions: [
+        TextButton(
+          onPressed: () => setState(() {
+            if (allSelected) {
+              _selected.clear();
+            } else {
+              _selected.addAll([
+                for (var i = 0; i < widget.images.length; i++) i,
+              ]);
+            }
+          }),
+          child: Text(allSelected ? '全不选' : '全选'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        TextButton(
+          onPressed: _selected.isEmpty
+              ? null
+              : () {
+                  final out = _selected.toList()..sort();
+                  Navigator.of(context).pop(out);
+                },
+          child: const Text('保存所选'),
+        ),
+      ],
+      child: SizedBox(
+        height: 260,
+        child: GridView.builder(
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3,
+            mainAxisSpacing: 6,
+            crossAxisSpacing: 6,
+          ),
+          itemCount: widget.images.length,
+          itemBuilder: (context, i) {
+            final img = widget.images[i];
+            final active = _selected.contains(i);
+            return GestureDetector(
+              onTap: () => setState(() {
+                if (active) {
+                  _selected.remove(i);
+                } else {
+                  _selected.add(i);
+                }
+              }),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  RemoteImage(
+                    url: img.url.isNotEmpty ? img.url : img.originUrl,
+                    fit: BoxFit.cover,
+                    radius: 8,
+                  ),
+                  if (active)
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: scheme.primary.withValues(alpha: 0.25),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: scheme.primary, width: 2),
+                      ),
+                    ),
+                  Positioned(
+                    right: 4,
+                    top: 4,
+                    child: Container(
+                      width: 20,
+                      height: 20,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: active ? scheme.primary : const Color(0x88000000),
+                      ),
+                      child: Text(
+                        active ? '✓' : '${i + 1}',
+                        style: const TextStyle(
+                          fontSize: 10,
+                          color: Color(0xFFFFFFFF),
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
       ),
     );
   }

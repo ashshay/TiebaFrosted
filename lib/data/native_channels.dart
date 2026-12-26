@@ -19,7 +19,9 @@ abstract final class NativeChannels {
   static const _official = MethodChannel('frosted/official');
   static const _scheduler = MethodChannel('frosted/scheduler');
   static const _screen = MethodChannel('frosted/screen');
+  static const _system = MethodChannel('frosted/system');
   static const _deepLink = EventChannel('frosted/deeplink');
+  static const _pip = EventChannel('frosted/pip');
 
   /// 桌面读 Cookie 用的域名顺序，与 `MainActivity.cookieUrls` 一致。
   ///
@@ -399,4 +401,200 @@ abstract final class NativeChannels {
       return false;
     }
   }
+
+  /// 调用 Android SAF 选择文档并返回原始字节与文件名（取消时返回 `null`）。
+  static Future<({Uint8List bytes, String name})?> pickDocumentBytes({
+    List<String> mimeTypes = const ['*/*'],
+  }) async {
+    if (isDesktop) return null;
+    try {
+      final raw = await _system.invokeMapMethod<String, dynamic>(
+        'pickDocumentBytes',
+        {'mimeTypes': mimeTypes},
+      );
+      if (raw == null) return null;
+      final bytes = raw['bytes'];
+      if (bytes is! Uint8List) return null;
+      return (bytes: bytes, name: (raw['name'] ?? '').toString());
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  /// 调用 Android SAF 保存文档（取消或不支持返回 `false`）。
+  static Future<bool> saveDocumentBytes({
+    required Uint8List bytes,
+    required String name,
+    String mimeType = 'application/octet-stream',
+  }) async {
+    if (isDesktop) return false;
+    try {
+      return await _system.invokeMethod<bool>('saveDocumentBytes', {
+            'bytes': bytes,
+            'name': name,
+            'mimeType': mimeType,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// 跳转 Android 电池优化设置页。
+  static Future<bool> openBatteryOptimizationSettings() async {
+    if (isDesktop) return false;
+    try {
+      return await _system.invokeMethod<bool>('openBatterySettings') ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// 跳转 Android「默认打开链接」设置页（Android 12+ 直达应用默认打开页）。
+  static Future<bool> openDefaultLinksSettings() async {
+    if (isDesktop) return false;
+    try {
+      return await _system.invokeMethod<bool>('openDefaultLinksSettings') ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  // ---- 屏幕亮度 / 媒体音量 / Android PiP ----
+
+  static Future<double> getBrightness() async {
+    if (isDesktop) return 0.5;
+    try {
+      return (await _screen.invokeMethod<double>('getBrightness') ?? 0.5)
+          .clamp(0.01, 1.0);
+    } on Object {
+      return 0.5;
+    }
+  }
+
+  static Future<double> setBrightness(double value) async {
+    final clamped = value.clamp(0.01, 1.0);
+    if (isDesktop) return clamped;
+    try {
+      return await _screen.invokeMethod<double>('setBrightness', {
+            'value': clamped,
+          }) ??
+          clamped;
+    } on Object {
+      return clamped;
+    }
+  }
+
+  static Future<void> resetBrightness() async {
+    if (isDesktop) return;
+    try {
+      await _screen.invokeMethod<void>('resetBrightness');
+    } on Object {
+      // ignore
+    }
+  }
+
+  static Future<double> getVolume() async {
+    if (isDesktop) return 0.5;
+    try {
+      return (await _screen.invokeMethod<double>('getVolume') ?? 0.5)
+          .clamp(0.0, 1.0);
+    } on Object {
+      return 0.5;
+    }
+  }
+
+  static Future<double> setVolume(double value) async {
+    final clamped = value.clamp(0.0, 1.0);
+    if (isDesktop) return clamped;
+    try {
+      return await _screen.invokeMethod<double>('setVolume', {
+            'value': clamped,
+          }) ??
+          clamped;
+    } on Object {
+      return clamped;
+    }
+  }
+
+  static Future<bool> isPipSupported() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _screen.invokeMethod<bool>('isPipSupported') ?? false;
+    } on Object {
+      return false;
+    }
+  }
+
+  static Future<bool> enterPip({int width = 16, int height = 9}) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _screen.invokeMethod<bool>('enterPip', {
+            'width': width,
+            'height': height,
+          }) ??
+          false;
+    } on Object {
+      return false;
+    }
+  }
+
+  static Stream<bool> get pipModeStream {
+    if (!Platform.isAndroid) return const Stream.empty();
+    return _pip
+        .receiveBroadcastStream()
+        .where((e) => e is bool)
+        .cast<bool>();
+  }
+
+  // ---- Android 4 套桌面图标 ----
+
+  static Future<String> getAppIcon() async {
+    if (!Platform.isAndroid) return 'default';
+    try {
+      return await _system.invokeMethod<String>('getAppIcon') ?? 'default';
+    } on Object {
+      return 'default';
+    }
+  }
+
+  static Future<bool> setAppIcon(String iconKey) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _system.invokeMethod<bool>('setAppIcon', {
+            'icon': iconKey,
+          }) ??
+          false;
+    } on Object {
+      return false;
+    }
+  }
+}
+
+/// Android 桌面图标款式定义。
+enum AppIconVariant {
+  liquidBlue('default', '液态蓝', '默认经典贴吧液态蓝图标'),
+  white('white', '白底反色', '纯白底色与品牌蓝标识'),
+  dark('dark', '纯黑暗夜', 'AMOLED 纯黑底色极简反光'),
+  mono('mono', 'Material 单色', '浅灰单色衬底，支持系统主题取色');
+
+  const AppIconVariant(this.key, this.label, this.description);
+
+  final String key;
+  final String label;
+  final String description;
+
+  static AppIconVariant fromKey(String key) => values.firstWhere(
+    (v) => v.key == key,
+    orElse: () => AppIconVariant.liquidBlue,
+  );
 }

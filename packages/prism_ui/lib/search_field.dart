@@ -8,6 +8,7 @@ import 'package:prism_ui/context.dart';
 import 'package:prism_ui/focus.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/l10n.dart';
+import 'package:prism_ui/m3_glass.dart';
 import 'package:prism_ui/press_surface.dart';
 import 'package:prism_ui/shape.dart';
 import 'package:prism_ui/surface.dart';
@@ -178,15 +179,19 @@ class M3SearchBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
-    final bg = scheme.surfaceContainerHigh;
-    final side = bg.a < 0.999
+    final useGlass =
+        context.isM3 &&
+        context.isM3GlassOn &&
+        (context.m3Glass.isFull || context.hasBackdrop);
+    final bg = useGlass ? const Color(0x00000000) : scheme.surfaceContainerHigh;
+    final side = !useGlass && bg.a < 0.999
         ? BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.25))
         : BorderSide.none;
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(M3Corner.full),
       side: side,
     );
-    return PressSurface(
+    final bar = PressSurface(
       fill: bg,
       shape: shape,
       side: side,
@@ -217,6 +222,18 @@ class M3SearchBar extends StatelessWidget {
           ...trailing,
         ],
       ),
+    );
+    if (!useGlass) return bar;
+    return M3GlassSurface(
+      tier: M3GlassTier.chrome,
+      baseColor: scheme.surfaceContainerHigh,
+      baseAlpha: 0.78,
+      baseSigma: 12.0,
+      borderRadius: BorderRadius.circular(M3Corner.full),
+      borderEdges: M3GlassBorderEdges.all,
+      grouped: true,
+      fullOnly: !context.hasBackdrop,
+      child: bar,
     );
   }
 }

@@ -1,16 +1,24 @@
 package com.tiebafrosted.app
 
 import android.Manifest
+import android.app.PictureInPictureParams
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ComponentName
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Rect
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.OpenableColumns
+import android.provider.Settings
+import android.util.Rational
 import android.view.View
 import android.view.WindowManager
 import android.webkit.CookieManager
@@ -31,9 +39,13 @@ class MainActivity : FlutterActivity() {
     private val officialChannel = "frosted/official"
     private val schedulerChannel = "frosted/scheduler"
     private val screenChannel = "frosted/screen"
+    private val systemChannel = "frosted/system"
     private val deepLinkChannel = "frosted/deeplink"
+    private val pipChannel = "frosted/pip"
     private val predictiveBackChannel = "frosted/predictive_back"
     private val storageRequestCode = 0x4d46
+    private val pickDocRequestCode = 0x4d47
+    private val saveDocRequestCode = 0x4d48
 
     // ColorOS / HyperOS / OriginOS 等国产 ROM 默认可能不派发 onBackStarted /
     // onBackProgressed；在未检测到真实原生进度前，仅在「可返回且开启手势」时
@@ -50,11 +62,22 @@ class MainActivity : FlutterActivity() {
 
     private var pendingSave: (() -> Unit)? = null
     private var pendingSaveFailure: ((String) -> Unit)? = null
+    private var pendingPickDocResult: MethodChannel.Result? = null
+    private var pendingSaveDocResult: MethodChannel.Result? = null
+    private var pendingSaveDocBytes: ByteArray? = null
     private var initialDeepLink: String? = null
 
     /// 热启动时把 onNewIntent 收到的链接推给 Dart；Dart 还没订阅就先攒着。
     private var deepLinkSink: EventChannel.EventSink? = null
+    private var pipSink: EventChannel.EventSink? = null
     private val queuedDeepLinks = ArrayDeque<String>()
+
+    private val iconAliases = linkedMapOf(
+        "default" to ".LauncherDefault",
+        "white" to ".LauncherWhite",
+        "dark" to ".LauncherDark",
+        "mono" to ".LauncherMono",
+    )
 
     private val cookieUrls = linkedMapOf(
         "https://tieba.baidu.com" to ".baidu.com",
@@ -70,6 +93,14 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         intent.dataString?.let { deliverDeepLink(it) }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        pipSink?.success(isInPictureInPictureMode)
     }
 
     /// 热启动的链接直接推给 Dart；没有订阅者时先排队，等 Dart 连上再补发。
@@ -243,6 +274,100 @@ class MainActivity : FlutterActivity() {
                         }
                         result.success(null)
                     }
+                    "getBrightness" -> {
+                        val cur = window.attributes.screenBrightness
+                        if (cur >= 0f) {
+                            result.success(cur.toDouble())
+                        } else {
+                            val sys = try {
+                                Settings.System.getInt(
+                                    contentResolver,
+                                    Settings.System.SCREEN_BRIGHTNESS,
+                                ) / 255.0
+                            } catch (_: Throwable) {
+                                0.5
+                            }
+                            result.success(sys.coerceIn(0.01, 1.0))
+                        }
+                    }
+                    "setBrightness" -> {
+                        val value = (call.argument<Double>("value") ?: 0.5)
+                            .toFloat()
+                            .coerceIn(0.01f, 1.0f)
+                        val lp = window.attributes
+                        lp.screenBrightness = value
+                        window.attributes = lp
+                        result.success(value.toDouble())
+                    }
+                    "resetBrightness" -> {
+                        val lp = window.attributes
+                        lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                        window.attributes = lp
+                        result.success(null)
+                    }
+                    "getVolume" -> {
+                        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                        val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                        result.success(cur.toDouble() / max.toDouble())
+                    }
+                    "setVolume" -> {
+                        val value = (call.argument<Double>("value") ?: 0.5).coerceIn(0.0, 1.0)
+                        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                        val target = Math.round(value * max).toInt().coerceIn(0, max)
+                        am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                        result.success(target.toDouble() / max.toDouble())
+                    }
+                    "isPipSupported" -> {
+                        val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+                        result.success(supported)
+                    }
+                    "enterPip" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+                        ) {
+                            val num = (call.argument<Int>("width") ?: 16).coerceAtLeast(1)
+                            val den = (call.argument<Int>("height") ?: 9).coerceAtLeast(1)
+                            // Android 要求宽高比落在 [0.4184, 2.39] 之间。
+                            val ratio = (num.toFloat() / den.toFloat()).coerceIn(0.5f, 2.2f)
+                            val params = PictureInPictureParams.Builder()
+                                .setAspectRatio(Rational((ratio * 100).toInt(), 100))
+                                .build()
+                            result.success(enterPictureInPictureMode(params))
+                        } else {
+                            result.success(false)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, systemChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "pickDocumentBytes" -> {
+                        val mimeTypes = call.argument<List<String>>("mimeTypes")
+                        launchPickDocument(mimeTypes, result)
+                    }
+                    "saveDocumentBytes" -> {
+                        val bytes = call.argument<ByteArray>("bytes")
+                        val name = call.argument<String>("name") ?: "export.json"
+                        val mimeType = call.argument<String>("mimeType") ?: "application/octet-stream"
+                        if (bytes == null) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        launchSaveDocument(bytes, name, mimeType, result)
+                    }
+                    "openBatterySettings" -> result.success(openBatteryOptimizationSettings())
+                    "openDefaultLinksSettings" -> result.success(openDefaultLinksSettings())
+                    "getAppIcon" -> result.success(currentAppIconKey())
+                    "setAppIcon" -> {
+                        val key = call.argument<String>("icon") ?: "default"
+                        result.success(switchAppIcon(key))
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -290,6 +415,17 @@ class MainActivity : FlutterActivity() {
 
                 override fun onCancel(arguments: Any?) {
                     deepLinkSink = null
+                }
+            })
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, pipChannel)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    pipSink = events
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    pipSink = null
                 }
             })
     }
@@ -613,6 +749,177 @@ class MainActivity : FlutterActivity() {
             rects.add(Rect(width - stripWidth, top, width, top + rectHeight))
         }
         decor.systemGestureExclusionRects = rects
+    }
+
+    private fun launchPickDocument(mimeTypes: List<String>?, result: MethodChannel.Result) {
+        pendingPickDocResult?.success(null)
+        pendingPickDocResult = result
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = if (mimeTypes != null && mimeTypes.size == 1) mimeTypes.first() else "*/*"
+                if (mimeTypes != null && mimeTypes.size > 1) {
+                    putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes.toTypedArray())
+                }
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, pickDocRequestCode)
+        } catch (_: Throwable) {
+            pendingPickDocResult = null
+            result.success(null)
+        }
+    }
+
+    private fun launchSaveDocument(
+        bytes: ByteArray,
+        name: String,
+        mimeType: String,
+        result: MethodChannel.Result,
+    ) {
+        pendingSaveDocResult?.success(false)
+        pendingSaveDocResult = result
+        pendingSaveDocBytes = bytes
+        try {
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = mimeType
+                putExtra(Intent.EXTRA_TITLE, name)
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, saveDocRequestCode)
+        } catch (_: Throwable) {
+            pendingSaveDocResult = null
+            pendingSaveDocBytes = null
+            result.success(false)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == pickDocRequestCode) {
+            val callback = pendingPickDocResult
+            pendingPickDocResult = null
+            if (callback == null) return
+            val uri = data?.data
+            if (resultCode != RESULT_OK || uri == null) {
+                callback.success(null)
+                return
+            }
+            try {
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                if (bytes == null) {
+                    callback.success(null)
+                    return
+                }
+                val name = queryDisplayName(uri) ?: uri.lastPathSegment ?: "file"
+                callback.success(mapOf("bytes" to bytes, "name" to name))
+            } catch (_: Throwable) {
+                callback.success(null)
+            }
+            return
+        }
+        if (requestCode == saveDocRequestCode) {
+            val callback = pendingSaveDocResult
+            val bytes = pendingSaveDocBytes
+            pendingSaveDocResult = null
+            pendingSaveDocBytes = null
+            if (callback == null) return
+            val uri = data?.data
+            if (resultCode != RESULT_OK || uri == null || bytes == null) {
+                callback.success(false)
+                return
+            }
+            try {
+                contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                callback.success(true)
+            } catch (_: Throwable) {
+                callback.success(false)
+            }
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? = try {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun openBatteryOptimizationSettings(): Boolean = try {
+        startActivity(
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+        true
+    } catch (_: Throwable) {
+        openAppDetailsSettings()
+    }
+
+    private fun openDefaultLinksSettings(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS,
+                        Uri.parse("package:$packageName"),
+                    ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                )
+                return true
+            } catch (_: Throwable) {
+            }
+        }
+        return openAppDetailsSettings()
+    }
+
+    private fun currentAppIconKey(): String {
+        for ((key, alias) in iconAliases) {
+            val component = ComponentName(packageName, "$packageName$alias")
+            val state = packageManager.getComponentEnabledSetting(component)
+            if (state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) return key
+            if (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && key == "default") {
+                return key
+            }
+        }
+        return "default"
+    }
+
+    private fun switchAppIcon(targetKey: String): Boolean {
+        if (!iconAliases.containsKey(targetKey)) return false
+        return try {
+            for ((key, alias) in iconAliases) {
+                val component = ComponentName(packageName, "$packageName$alias")
+                val desired = if (key == targetKey) {
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                } else {
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                }
+                if (packageManager.getComponentEnabledSetting(component) != desired) {
+                    packageManager.setComponentEnabledSetting(
+                        component,
+                        desired,
+                        PackageManager.DONT_KILL_APP,
+                    )
+                }
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun openAppDetailsSettings(): Boolean = try {
+        startActivity(
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:$packageName"),
+            ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        )
+        true
+    } catch (_: Throwable) {
+        false
     }
 
     override fun onDestroy() {

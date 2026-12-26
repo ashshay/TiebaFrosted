@@ -167,16 +167,35 @@ class TiebaAgree {
   final int agreeType;
 
   bool get isAgreed => hasAgree == 1;
+  bool get isDisagreed => hasAgree == 2;
   int get displayCount => agreeNum > 0 ? agreeNum : (diffAgreeNum > 0 ? diffAgreeNum : 0);
 
   TiebaAgree toggleAgree() {
     final nextAgreed = !isAgreed;
-    final delta = nextAgreed ? 1 : -1;
+    final wasDisagreed = isDisagreed;
+    final agreeDelta = nextAgreed ? 1 : -1;
+    final disagreeDelta = (nextAgreed && wasDisagreed) ? -1 : 0;
+    final diffDelta = agreeDelta - disagreeDelta;
     return TiebaAgree(
-      agreeNum: (agreeNum + delta).clamp(0, 1 << 30),
-      disagreeNum: disagreeNum,
-      diffAgreeNum: diffAgreeNum + delta,
+      agreeNum: (agreeNum + agreeDelta).clamp(0, 1 << 30),
+      disagreeNum: (disagreeNum + disagreeDelta).clamp(0, 1 << 30),
+      diffAgreeNum: diffAgreeNum + diffDelta,
       hasAgree: nextAgreed ? 1 : 0,
+      agreeType: agreeType,
+    );
+  }
+
+  TiebaAgree toggleDisagree() {
+    final nextDisagreed = !isDisagreed;
+    final wasAgreed = isAgreed;
+    final disagreeDelta = nextDisagreed ? 1 : -1;
+    final agreeDelta = (nextDisagreed && wasAgreed) ? -1 : 0;
+    final diffDelta = agreeDelta - disagreeDelta;
+    return TiebaAgree(
+      agreeNum: (agreeNum + agreeDelta).clamp(0, 1 << 30),
+      disagreeNum: (disagreeNum + disagreeDelta).clamp(0, 1 << 30),
+      diffAgreeNum: diffAgreeNum + diffDelta,
+      hasAgree: nextDisagreed ? 2 : 0,
       agreeType: agreeType,
     );
   }
@@ -335,6 +354,7 @@ class TiebaForum {
     this.contSignNum = 0,
     this.signRank = 0,
     this.goodClassifies = const [],
+    this.managerIds = const [],
   });
 
   final int id;
@@ -355,6 +375,7 @@ class TiebaForum {
   final int contSignNum;
   final int signRank;
   final List<ForumClassify> goodClassifies;
+  final List<int> managerIds;
 
   TiebaForum copyWith({
     bool? isLike,
@@ -364,6 +385,7 @@ class TiebaForum {
     int? curScore,
     int? contSignNum,
     int? signRank,
+    List<int>? managerIds,
   }) => TiebaForum(
     id: id,
     name: name,
@@ -383,6 +405,7 @@ class TiebaForum {
     contSignNum: contSignNum ?? this.contSignNum,
     signRank: signRank ?? this.signRank,
     goodClassifies: goodClassifies,
+    managerIds: managerIds ?? this.managerIds,
   );
 }
 
@@ -531,6 +554,77 @@ class TiebaDislikeReason {
   final String extra;
 }
 
+/// 转发帖内嵌的原帖信息（对应 Protobuf `OriginThreadInfo`）。
+class TiebaOriginThread {
+  const TiebaOriginThread({
+    this.title = '',
+    this.abstractText = '',
+    this.content = const [],
+    this.images = const [],
+    this.video,
+    this.poll,
+    this.forumId = 0,
+    this.forumName = '',
+    this.threadId = '',
+    this.postId = 0,
+    this.threadType = 0,
+    this.isDeleted = false,
+    this.replyNum = 0,
+    this.author = const TiebaUser(),
+    this.agree = const TiebaAgree(),
+  });
+
+  final String title;
+  final String abstractText;
+  final List<TiebaRichNode> content;
+  final List<RichImageNode> images;
+  final TiebaVideo? video;
+  final TiebaPoll? poll;
+  final int forumId;
+  final String forumName;
+  final String threadId;
+  final int postId;
+  final int threadType;
+  final bool isDeleted;
+  final int replyNum;
+  final TiebaUser author;
+  final TiebaAgree agree;
+
+  int get effectiveThreadId => int.tryParse(threadId.trim()) ?? 0;
+
+  String get displayTitle {
+    if (title.trim().isNotEmpty) return title.trim();
+    if (abstractText.trim().isNotEmpty) return abstractText.trim();
+    final text = content
+        .whereType<RichTextNode>()
+        .map((e) => e.text)
+        .join()
+        .trim();
+    return text;
+  }
+
+  String get previewText {
+    final abs = abstractText.trim();
+    if (abs.isNotEmpty && abs != title.trim()) return abs;
+    final text = content
+        .whereType<RichTextNode>()
+        .map((e) => e.text)
+        .join()
+        .trim();
+    if (text.isNotEmpty && text != title.trim()) return text;
+    return '';
+  }
+
+  bool get hasAnyInfo =>
+      isDeleted ||
+      effectiveThreadId > 0 ||
+      title.trim().isNotEmpty ||
+      abstractText.trim().isNotEmpty ||
+      content.isNotEmpty ||
+      images.isNotEmpty ||
+      video != null;
+}
+
 class TiebaThread {
   const TiebaThread({
     required this.id,
@@ -556,6 +650,7 @@ class TiebaThread {
     this.createTime = 0,
     this.lastTimeInt = 0,
     this.lastTimeStr = '',
+    this.threadTypes = 0,
     this.isTop = false,
     this.isGood = false,
     this.isNoTitle = false,
@@ -563,6 +658,10 @@ class TiebaThread {
     this.pids = '',
     this.collectStatus = 0,
     this.isLive = false,
+    this.isShareThread = false,
+    this.originThread,
+    this.isAd = false,
+    this.isGoods = false,
     this.hotNum = 0,
     this.dislikeReasons = const [],
   });
@@ -590,6 +689,7 @@ class TiebaThread {
   final int createTime;
   final int lastTimeInt;
   final String lastTimeStr;
+  final int threadTypes;
   final bool isTop;
   final bool isGood;
   final bool isNoTitle;
@@ -597,11 +697,40 @@ class TiebaThread {
   final String pids;
   final int collectStatus;
   final bool isLive;
+  final bool isShareThread;
+  final TiebaOriginThread? originThread;
+  final bool isAd;
+  final bool isGoods;
   final int hotNum;
   final List<TiebaDislikeReason> dislikeReasons;
 
   int get effectiveId => threadId > 0 ? threadId : id;
   bool get isCollected => collectStatus != 0;
+  bool get isPollThread => poll != null;
+  bool get isScoreThread => threadTypes == 75;
+  bool get isLotteryThread => threadTypes == 76;
+  bool get isShare => isShareThread;
+
+  /// 识别营销/带货/返利推广贴（显式标记或携带常见电商返利短链）。
+  bool get isGoodsOrMarketingThread {
+    if (isAd || isGoods) return true;
+    final cleanTab = tabName.trim();
+    if (cleanTab == '推广' || cleanTab == '广告') return true;
+    for (final node in [...richTitle, ...richAbstract]) {
+      if (node is RichLinkNode) {
+        final lower = node.url.toLowerCase();
+        if (lower.contains('m.tb.cn') ||
+            lower.contains('e.tb.cn') ||
+            lower.contains('uland.taobao.com') ||
+            lower.contains('u.jd.com') ||
+            lower.contains('p.pinduoduo.com') ||
+            lower.contains('mobile.yangkeduo.com')) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
 
   String get displayTitle {
     if (title.trim().isNotEmpty) return title.trim();
@@ -626,6 +755,9 @@ class TiebaThread {
     int? replyNum,
     int? tabId,
     String? tabName,
+    bool? isTop,
+    bool? isGood,
+    TiebaOriginThread? originThread,
     List<TiebaDislikeReason>? dislikeReasons,
   }) => TiebaThread(
     id: id,
@@ -651,13 +783,18 @@ class TiebaThread {
     createTime: createTime,
     lastTimeInt: lastTimeInt,
     lastTimeStr: lastTimeStr,
-    isTop: isTop,
-    isGood: isGood,
+    threadTypes: threadTypes,
+    isTop: isTop ?? this.isTop,
+    isGood: isGood ?? this.isGood,
     isNoTitle: isNoTitle,
     firstPostId: firstPostId,
     pids: pids,
     collectStatus: collectStatus ?? this.collectStatus,
     isLive: isLive,
+    isShareThread: isShareThread,
+    originThread: originThread ?? this.originThread,
+    isAd: isAd,
+    isGoods: isGoods,
     hotNum: hotNum,
     dislikeReasons: dislikeReasons ?? this.dislikeReasons,
   );
@@ -708,6 +845,8 @@ class TiebaPost {
     this.isFold = false,
     this.foldTip = '',
     this.isHotPost = false,
+    this.isTopAgreePost = false,
+    this.originThread,
   });
 
   final int id;
@@ -723,12 +862,17 @@ class TiebaPost {
   final bool isFold;
   final String foldTip;
   final bool isHotPost;
+  final bool isTopAgreePost;
+  final TiebaOriginThread? originThread;
 
   TiebaPost copyWith({
     TiebaUser? author,
     TiebaAgree? agree,
     List<TiebaSubPost>? subPosts,
     int? subPostNumber,
+    bool? isTopAgreePost,
+    TiebaOriginThread? originThread,
+    bool clearOriginThread = false,
   }) => TiebaPost(
     id: id,
     title: title,
@@ -743,6 +887,8 @@ class TiebaPost {
     isFold: isFold,
     foldTip: foldTip,
     isHotPost: isHotPost,
+    isTopAgreePost: isTopAgreePost ?? this.isTopAgreePost,
+    originThread: clearOriginThread ? null : (originThread ?? this.originThread),
   );
 }
 
@@ -764,6 +910,7 @@ class ThreadPageResult {
     this.sortType = 0,
     this.tbs = '',
     this.hasFloor = false,
+    this.currentUser,
   });
 
   final TiebaThread thread;
@@ -775,6 +922,7 @@ class ThreadPageResult {
   final int sortType;
   final String tbs;
   final bool hasFloor;
+  final TiebaUser? currentUser;
 }
 
 class SubPostsPageResult {
@@ -804,6 +952,7 @@ class ForumPageResult {
     this.tabs = const [],
     this.navTabs = const [],
     this.tbs = '',
+    this.currentUser,
   });
 
   final TiebaForum forum;
@@ -817,6 +966,7 @@ class ForumPageResult {
   /// `nav_tab_info.tab`（V12 响应的导航分区表，比 [tabs] 多带排序菜单）。
   final List<ForumTab> navTabs;
   final String tbs;
+  final TiebaUser? currentUser;
 
   /// 吧主页红框里的帖子分区：只看通用分区（`tabType == 15`），
   /// 新版响应优先取 [navTabs]，老响应退回 [tabs]。
@@ -827,6 +977,14 @@ class ForumPageResult {
         if (tab.isGeneralTab && tab.tabType == 15 && tab.tabName.isNotEmpty)
           tab,
     ];
+  }
+
+  /// 当前贴吧是否具备服务端「吧内热门」分区（V12 `nav_tab_info` 中 `tabType == 13`）。
+  bool get hasHotTab {
+    if (navTabs.isNotEmpty) {
+      return navTabs.any((t) => t.tabType == 13 || t.tabName == '热门');
+    }
+    return tabs.any((t) => t.tabName == '热门');
   }
 }
 
@@ -1558,6 +1716,45 @@ class UploadPicResult {
   final String originUrl;
 
   String get insertTag => '#(pic,$picId,$width,$height)';
+}
+
+/// 发帖/回帖风控返回的验证码挑战（来自 `PostAntiInfo` 或 `VcodeInfo`）。
+class TiebaCaptchaChallenge {
+  const TiebaCaptchaChallenge({
+    required this.vcodeMd5,
+    this.vcodePicUrl = '',
+    this.vcodeType = '',
+    this.textImg = '',
+    this.slideImg = '',
+    this.endpoint = '',
+    this.slideEndpoint = '',
+    this.message = '',
+  });
+
+  final String vcodeMd5;
+  final String vcodePicUrl;
+  final String vcodeType;
+  final String textImg;
+  final String slideImg;
+  final String endpoint;
+  final String slideEndpoint;
+  final String message;
+
+  bool get isSliderCaptcha =>
+      vcodeType == '4' || (slideImg.isNotEmpty && vcodePicUrl.isEmpty);
+
+  String get displayUrl => vcodePicUrl.isNotEmpty ? vcodePicUrl : endpoint;
+}
+
+class TiebaCaptchaRequiredException implements Exception {
+  const TiebaCaptchaRequiredException(this.challenge);
+
+  final TiebaCaptchaChallenge challenge;
+
+  @override
+  String toString() => challenge.message.isNotEmpty
+      ? challenge.message
+      : '需要完成验证码校验后重试';
 }
 
 String _stripEm(String raw) =>

@@ -7,6 +7,7 @@ import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 
 import 'core/platform.dart';
+import 'core/smart_links.dart';
 import 'data/custom_images.dart';
 import 'data/im_center.dart';
 import 'data/im_socket.dart';
@@ -15,7 +16,9 @@ import 'data/media_saver.dart';
 import 'data/monet_color.dart';
 import 'data/notice_center.dart';
 import 'data/repo.dart';
+import 'data/custom_font.dart';
 import 'data/settings.dart';
+import 'data/sticker_store.dart';
 import 'data/store.dart';
 import 'data/updater.dart';
 import 'ui/chrome.dart';
@@ -24,10 +27,12 @@ import 'ui/hue_cycle.dart';
 import 'ui/localizations.dart';
 import 'ui/predictive_back.dart';
 import 'ui/right_click_long_press.dart';
+import 'ui/routes.dart';
 import 'ui/scroll_activity.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
 import 'ui/widgets/app_background.dart';
+import 'ui/widgets/common.dart';
 
 /// 桌面形态判定见 `core/platform.dart`；这里转出，页面侧照旧只 import app.dart。
 export 'core/platform.dart' show frostedIsAndroid, frostedIsDesktop;
@@ -75,8 +80,11 @@ class TiebaFrostedApp extends StatefulWidget {
   State<TiebaFrostedApp> createState() => _TiebaFrostedAppState();
 }
 
-class _TiebaFrostedAppState extends State<TiebaFrostedApp> {
+class _TiebaFrostedAppState extends State<TiebaFrostedApp>
+    with WidgetsBindingObserver {
   final Map<String, ThemeData> _themes = {};
+  String _lastClipboardText = '';
+  bool _clipboardPromptOpen = false;
 
   /// 色相循环每一格的 ThemeData：按「明暗 + 配色风格」缓存，配上当时是第几格。
   ///
@@ -101,6 +109,7 @@ class _TiebaFrostedAppState extends State<TiebaFrostedApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _hue = HueCycleDriver(paused: _huePaused, recover: _scrollGate.reset);
     _hue.addListener(_onHueTick);
     widget.settings.addListener(_onSettingsChanged);
@@ -129,12 +138,48 @@ class _TiebaFrostedAppState extends State<TiebaFrostedApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.settings.removeListener(_onSettingsChanged);
     _canHandlePopNotifier.dispose();
     _hue
       ..removeListener(_onHueTick)
       ..dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        widget.settings.clipboardQuickJump) {
+      unawaited(_checkClipboardLink());
+    }
+  }
+
+  Future<void> _checkClipboardLink() async {
+    if (_clipboardPromptOpen) return;
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      final raw = data?.text?.trim() ?? '';
+      if (raw.isEmpty || raw == _lastClipboardText) return;
+      final hit = extractTiebaClipboardLink(raw);
+      if (hit == null) return;
+      _lastClipboardText = raw;
+      final navContext = _navigatorKey.currentContext;
+      if (navContext == null || !mounted || !navContext.mounted) return;
+      _clipboardPromptOpen = true;
+      final jump = await showFrostedConfirm(
+        navContext,
+        title: '检测到剪贴板贴吧链接',
+        message: '${hit.label}\n${hit.rawUrl}',
+        confirmText: '立即前往',
+      );
+      _clipboardPromptOpen = false;
+      if (jump == true && navContext.mounted) {
+        await openTiebaUrl(navContext, hit.rawUrl);
+      }
+    } on Object {
+      _clipboardPromptOpen = false;
+    }
   }
 
   void _onHueTick() {
@@ -232,6 +277,7 @@ class _TiebaFrostedAppState extends State<TiebaFrostedApp> {
     final uiStyle = settings.uiStyle;
     final pureBlack = settings.pureBlack;
     final contrastLevel = settings.contrastLevel;
+    final m3Glass = settings.m3GlassConfig;
     final configured = settings.accentColor;
     final style = settings.activeColorStyle;
     final backdrop = storedImageExists(settings.backgroundImagePath);
@@ -244,6 +290,7 @@ class _TiebaFrostedAppState extends State<TiebaFrostedApp> {
         uiStyle: uiStyle,
         contrastLevel: contrastLevel.value,
         pureBlack: pureBlack,
+        m3Glass: m3Glass,
         backdrop: backdrop,
       );
     }
@@ -260,10 +307,16 @@ class _TiebaFrostedAppState extends State<TiebaFrostedApp> {
           : accentArgbAt(configured, dark: dark);
       exactAccent = configured == 0 ? monet : null;
     }
+    final fontFamily = CustomFontService.activeFontFamily;
     // 字体缩放由 PrismApp.textScale 独立驱动，不放进 ThemeData 缓存键，
     // 避免拖动字号滑块时触发全屏 ThemeCrossFade 截屏重绘。
+    // 仅在 M3 背景图模式下才把毛玻璃 mode/opacity 写入 ThemeData 缓存键；
+    // 无背景图或拖动模糊滑杆时绝不换 ThemeData 身份，避免触发全屏 ThemeCrossFade 截屏拖影。
+    final glassKey = uiStyle == UiStyle.material3 && backdrop
+        ? '-${m3Glass.mode.indexValue}-${(m3Glass.opacity * 100).round()}'
+        : '';
     final key =
-        '${brightness.name}-${uiStyle.index}-$argb-${style.index}-${contrastLevel.index}-${pureBlack ? 1 : 0}-${backdrop ? 1 : 0}-${exactAccent?.toARGB32() ?? 0}';
+        '${brightness.name}-${uiStyle.index}-$argb-${style.index}-${contrastLevel.index}-${pureBlack ? 1 : 0}-${backdrop ? 1 : 0}-${exactAccent?.toARGB32() ?? 0}-${fontFamily ?? ''}$glassKey';
     if (_themes.length > 16) _themes.clear();
     return _themes.putIfAbsent(
       key,
@@ -274,8 +327,10 @@ class _TiebaFrostedAppState extends State<TiebaFrostedApp> {
         uiStyle: uiStyle,
         contrastLevel: contrastLevel.value,
         pureBlack: pureBlack,
+        m3Glass: m3Glass,
         exactAccent: exactAccent,
         backdrop: backdrop,
+        fontFamily: fontFamily,
       ),
     );
   }
@@ -288,10 +343,17 @@ class _TiebaFrostedAppState extends State<TiebaFrostedApp> {
     UiStyle uiStyle = UiStyle.prism,
     double contrastLevel = 0.0,
     bool pureBlack = false,
+    M3GlassConfig m3Glass = M3GlassConfig.subtle,
     bool backdrop = false,
   }) {
+    final fontFamily = CustomFontService.activeFontFamily;
+    // 仅在 M3 背景图模式下才把毛玻璃 mode/opacity 写入 ThemeData 缓存键；
+    // 无背景图或拖动模糊滑杆时绝不换 ThemeData 身份，避免触发全屏 ThemeCrossFade 截屏拖影。
+    final glassKey = uiStyle == UiStyle.material3 && backdrop
+        ? '-${m3Glass.mode.indexValue}-${(m3Glass.opacity * 100).round()}'
+        : '';
     final key =
-        '${brightness.name}-${uiStyle.index}-${style.index}-${contrastLevel.toStringAsFixed(1)}-${pureBlack ? 1 : 0}-${backdrop ? 1 : 0}';
+        '${brightness.name}-${uiStyle.index}-${style.index}-${contrastLevel.toStringAsFixed(1)}-${pureBlack ? 1 : 0}-${backdrop ? 1 : 0}-${fontFamily ?? ''}$glassKey';
     final cached = _cycleThemes[key];
     if (cached != null && cached.step == step) return cached.theme;
     final theme = frostedTheme(
@@ -301,7 +363,9 @@ class _TiebaFrostedAppState extends State<TiebaFrostedApp> {
       uiStyle: uiStyle,
       contrastLevel: contrastLevel,
       pureBlack: pureBlack,
+      m3Glass: m3Glass,
       backdrop: backdrop,
+      fontFamily: fontFamily,
     );
     if (_cycleThemes.length > 8) _cycleThemes.clear();
     _cycleThemes[key] = (step: step, theme: theme);
@@ -340,6 +404,9 @@ class _TiebaFrostedAppState extends State<TiebaFrostedApp> {
         ChangeNotifierProvider<ChromeController>(
           create: (_) => ChromeController(),
         ),
+        ChangeNotifierProvider<StickerStore>(
+          create: (_) => StickerStore(widget.db),
+        ),
       ],
       child:
           Selector<
@@ -348,6 +415,8 @@ class _TiebaFrostedAppState extends State<TiebaFrostedApp> {
               UiStyle uiStyle,
               bool pureBlack,
               M3ContrastLevel contrastLevel,
+              M3GlassConfig m3Glass,
+              M3DockLayout m3DockLayout,
               int darkMode,
               int accentColor,
               ColorStyle colorStyle,
@@ -361,12 +430,15 @@ class _TiebaFrostedAppState extends State<TiebaFrostedApp> {
               String backgroundImagePath,
               bool backgroundMonet,
               int backgroundSeed,
+              String customFontPath,
             })
           >(
             selector: (_, s) => (
               uiStyle: s.uiStyle,
               pureBlack: s.pureBlack,
               contrastLevel: s.contrastLevel,
+              m3Glass: s.m3GlassConfig,
+              m3DockLayout: s.m3DockLayout,
               darkMode: s.darkMode,
               accentColor: s.accentColor,
               colorStyle: s.colorStyle,
@@ -383,6 +455,7 @@ class _TiebaFrostedAppState extends State<TiebaFrostedApp> {
               backgroundImagePath: s.backgroundImagePath,
               backgroundMonet: s.backgroundMonet,
               backgroundSeed: s.backgroundSeed,
+              customFontPath: s.customFontPath,
             ),
             child: const FrostedShell(),
             builder: (context, slice, shell) {
@@ -410,6 +483,9 @@ class _TiebaFrostedAppState extends State<TiebaFrostedApp> {
                   uiStyle: slice.uiStyle,
                   pureBlack: slice.pureBlack,
                   contrastLevel: slice.contrastLevel,
+                  m3Glass: slice.m3Glass,
+                  m3DockLayout: slice.m3DockLayout,
+                  hasBackdrop: storedImageExists(slice.backgroundImagePath),
                   // 色相循环每 600ms 换一次主题：这时不能让主题过渡把上一帧截图
                   // 叠在新主题上淡出——那层全屏快照正好压在滚动内容上，就是拖影。
                   // 一次性的换肤（换强调色、切深浅色）仍然走完整过渡。

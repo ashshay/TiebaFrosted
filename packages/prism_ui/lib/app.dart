@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:prism_ui/banner.dart';
 import 'package:prism_ui/focus.dart';
 import 'package:prism_ui/liquid_glass.dart';
+import 'package:prism_ui/m3_glass.dart';
 import 'package:prism_ui/measure.dart';
 import 'package:prism_ui/navigator.dart';
 import 'package:prism_ui/page_transition.dart';
@@ -58,6 +59,9 @@ class PrismApp extends StatefulWidget {
     this.uiStyle,
     this.contrastLevel = M3ContrastLevel.standard,
     this.pureBlack = false,
+    this.m3Glass = M3GlassConfig.subtle,
+    this.m3DockLayout = M3DockLayout.fixed,
+    this.hasBackdrop = false,
     this.debugShowCheckedModeBanner = true,
   });
 
@@ -99,6 +103,9 @@ class PrismApp extends StatefulWidget {
   final UiStyle? uiStyle;
   final M3ContrastLevel contrastLevel;
   final bool pureBlack;
+  final M3GlassConfig m3Glass;
+  final M3DockLayout m3DockLayout;
+  final bool hasBackdrop;
   final bool debugShowCheckedModeBanner;
 
   @override
@@ -170,6 +177,9 @@ class _PrismAppState extends State<PrismApp> {
       style: effectiveUiStyle,
       contrastLevel: widget.contrastLevel,
       pureBlack: widget.pureBlack,
+      m3Glass: widget.m3Glass,
+      m3DockLayout: widget.m3DockLayout,
+      hasBackdrop: widget.hasBackdrop,
       child: Theme(
         data: theme,
         child: DefaultSelectionStyle(

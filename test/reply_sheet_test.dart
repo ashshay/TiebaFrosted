@@ -74,6 +74,9 @@ class _FakeReplyRepo extends TiebaRepo {
     int? subPostId,
     int? replyUid,
     String? tbsOverride,
+    String vcode = '',
+    String vcodeMd5 = '',
+    String vcodeType = '',
   }) async {
     replies.add(
       _ReplyCall(

@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 
 import '../../data/models.dart';
 import '../../data/repo.dart';
+import '../../data/settings.dart';
 import '../../data/store.dart';
 import '../routes.dart';
 import '../theme.dart';
@@ -148,6 +149,9 @@ class _UserProfilePageState extends State<UserProfilePage> {
     final topInset = MediaQuery.paddingOf(context).top;
     final scheme = context.colorScheme;
     final myUid = context.select<FrostedStore, String>((s) => s.uid);
+    final hideIpAddress = context.select<FrostedSettings, bool>(
+      (s) => s.hideIpAddress,
+    );
     // 设过备注就整页都按备注叫，标题栏与后续菜单用同一个名字。
     final remark = context.select<FrostedStore, String>(
       (s) => s.remarkFor(_user.id > 0 ? _user.id : (widget.uid ?? 0)),
@@ -252,7 +256,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
                               if (_user.tiebaUid.isNotEmpty)
                                 'ID ${_user.tiebaUid}',
                               if (_user.tbAge.isNotEmpty) '吧龄 ${_user.tbAge}年',
-                              if (_user.ipAddress.isNotEmpty)
+                              if (!hideIpAddress && _user.ipAddress.isNotEmpty)
                                 'IP ${_user.ipAddress}',
                             ]),
                             style: AppTextStyle.caption1

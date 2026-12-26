@@ -38,7 +38,13 @@ class TiebaRepo {
   }
 
   List<TiebaThread> filterThreads(List<TiebaThread> list) {
-    if (!settings.enableBlock && !settings.blockVideoThread) return list;
+    final hasTypeFilter =
+        settings.blockVideoThread ||
+        settings.blockPollThread ||
+        settings.blockGoodsThread ||
+        settings.blockScoreThread ||
+        settings.blockLotteryThread;
+    if (!settings.enableBlock && !hasTypeFilter) return list;
     return [
       for (final t in list)
         if (!_isThreadBlocked(t)) t,
@@ -47,6 +53,10 @@ class TiebaRepo {
 
   bool _isThreadBlocked(TiebaThread t) {
     if (settings.blockVideoThread && t.video != null) return true;
+    if (settings.blockPollThread && t.isPollThread) return true;
+    if (settings.blockGoodsThread && t.isGoodsOrMarketingThread) return true;
+    if (settings.blockScoreThread && t.isScoreThread) return true;
+    if (settings.blockLotteryThread && t.isLotteryThread) return true;
     if (!settings.enableBlock) return false;
     return store.shouldBlock(
       text: '${t.displayTitle} ${t.abstractText}',
@@ -56,21 +66,40 @@ class TiebaRepo {
     );
   }
 
-  List<TiebaPost> filterPosts(List<TiebaPost> list) {
-    if (!settings.enableBlock) return list;
+  bool _isBelowMinLevel(TiebaUser author, {int lzUserId = 0}) {
+    final minLevel = settings.minPostLevel;
+    if (minLevel <= 0) return false;
+    if (author.levelId <= 0 || author.levelId >= minLevel) return false;
+    if (lzUserId > 0 && author.id == lzUserId) return false;
+    if (store.isUserWhitelisted(
+      userName: author.displayName,
+      userUid: author.id > 0 ? '${author.id}' : '',
+    )) {
+      return false;
+    }
+    return true;
+  }
+
+  List<TiebaPost> filterPosts(List<TiebaPost> list, {int lzUserId = 0}) {
+    if (!settings.enableBlock && settings.minPostLevel <= 0) return list;
     final out = <TiebaPost>[];
     for (final p in list) {
-      final bodyText = richTextToPlainText(p.content);
-      final combined = p.title.isEmpty ? bodyText : '${p.title} $bodyText';
-      if (store.shouldBlock(
-        text: combined,
-        userName: p.author.displayName,
-        userUid: p.author.id > 0 ? '${p.author.id}' : '',
-      )) {
+      if (p.floor > 1 && _isBelowMinLevel(p.author, lzUserId: lzUserId)) {
         continue;
       }
+      if (settings.enableBlock) {
+        final bodyText = richTextToPlainText(p.content);
+        final combined = p.title.isEmpty ? bodyText : '${p.title} $bodyText';
+        if (store.shouldBlock(
+          text: combined,
+          userName: p.author.displayName,
+          userUid: p.author.id > 0 ? '${p.author.id}' : '',
+        )) {
+          continue;
+        }
+      }
       if (p.subPosts.isNotEmpty) {
-        final filteredSubs = filterSubPosts(p.subPosts);
+        final filteredSubs = filterSubPosts(p.subPosts, lzUserId: lzUserId);
         if (filteredSubs.length != p.subPosts.length) {
           out.add(p.copyWith(subPosts: filteredSubs));
           continue;
@@ -81,15 +110,22 @@ class TiebaRepo {
     return out;
   }
 
-  List<TiebaSubPost> filterSubPosts(List<TiebaSubPost> list) {
-    if (!settings.enableBlock || list.isEmpty) return list;
+  List<TiebaSubPost> filterSubPosts(
+    List<TiebaSubPost> list, {
+    int lzUserId = 0,
+  }) {
+    if ((!settings.enableBlock && settings.minPostLevel <= 0) || list.isEmpty) {
+      return list;
+    }
     return [
       for (final sp in list)
-        if (!store.shouldBlock(
-          text: richTextToPlainText(sp.content),
-          userName: sp.author.displayName,
-          userUid: sp.author.id > 0 ? '${sp.author.id}' : '',
-        ))
+        if (!_isBelowMinLevel(sp.author, lzUserId: lzUserId) &&
+            (!settings.enableBlock ||
+                !store.shouldBlock(
+                  text: richTextToPlainText(sp.content),
+                  userName: sp.author.displayName,
+                  userUid: sp.author.id > 0 ? '${sp.author.id}' : '',
+                )))
           sp,
     ];
   }
@@ -184,7 +220,7 @@ class TiebaRepo {
       sortType: sortType,
       goodClassifyId: goodClassifyId,
     );
-    if (page == 1 && res.forum.name.isNotEmpty) {
+    if (!settings.incognitoMode && page == 1 && res.forum.name.isNotEmpty) {
       store.recordForumHistory(
         forumName: res.forum.name,
         avatar: res.forum.avatar,
@@ -286,27 +322,52 @@ class TiebaRepo {
   );
 
   /// 一键全签：优先尝试 mSign 批量签到，剩余未签逐吧低频签到并实时汇报进度。
-  Future<({int total, int signed, int skipped, int failed})> okSignAll({
+  ///
+  /// 传入 [forumsOverride] 时仅签到指定贴吧（用于「失败项单独重签」）。
+  Future<
+    ({
+      int total,
+      int signed,
+      int skipped,
+      int failed,
+      List<FollowedForum> failedForums,
+    })
+  > okSignAll({
+    List<FollowedForum>? forumsOverride,
     void Function(int current, int total, String forumName, String status)?
         onProgress,
+    TiebaApi? apiOverride,
+    bool persistFailed = true,
   }) async {
-    final forums = await getFollowedForums();
-    final unsigned = forums.where((f) => !f.isSign).toList();
+    final targetApi = apiOverride ?? api;
+    final forums = forumsOverride ??
+        sortFollowedForums(await targetApi.followedForums(), store.topForums);
+    final unsigned = forumsOverride != null
+        ? forums
+        : forums.where((f) => !f.isSign).toList();
     final skipped = forums.length - unsigned.length;
     if (unsigned.isEmpty) {
-      return (total: forums.length, signed: 0, skipped: skipped, failed: 0);
+      if (persistFailed) await settings.setOkSignLastFailed(const []);
+      return (
+        total: forums.length,
+        signed: 0,
+        skipped: skipped,
+        failed: 0,
+        failedForums: const <FollowedForum>[],
+      );
     }
 
     var signed = 0;
     var failed = 0;
+    final failedForums = <FollowedForum>[];
     final remaining = <FollowedForum>[];
 
-    if (settings.okSignUseOfficial) {
+    if (forumsOverride == null && settings.okSignUseOfficial) {
       final eligible = unsigned.where((f) => f.levelId >= 7).toList();
       if (eligible.isNotEmpty) {
         try {
           onProgress?.call(0, unsigned.length, '批量一键签到', '请求 mSign...');
-          final mCount = await api.mSignForums(
+          final mCount = await targetApi.mSignForums(
             eligible.map((e) => e.forumId).toList(),
           );
           signed += mCount;
@@ -330,7 +391,7 @@ class TiebaRepo {
       idx++;
       onProgress?.call(idx, remaining.length, f.forumName, '签到中...');
       try {
-        await api.signForum(forumId: f.forumId, forumName: f.forumName);
+        await targetApi.signForum(forumId: f.forumId, forumName: f.forumName);
         signed++;
         onProgress?.call(idx, remaining.length, f.forumName, '成功');
       } on TiebaApiException catch (e) {
@@ -339,10 +400,12 @@ class TiebaRepo {
           onProgress?.call(idx, remaining.length, f.forumName, '已签到');
         } else {
           failed++;
+          failedForums.add(f);
           onProgress?.call(idx, remaining.length, f.forumName, e.message);
         }
       } on Object catch (e) {
         failed++;
+        failedForums.add(f);
         onProgress?.call(idx, remaining.length, f.forumName, '$e');
       }
       if (idx < remaining.length) {
@@ -350,12 +413,108 @@ class TiebaRepo {
       }
     }
 
+    if (persistFailed) {
+      await settings.setOkSignLastFailed([
+        for (final f in failedForums)
+          {
+            'forumId': f.forumId,
+            'forumName': f.forumName,
+            'levelId': f.levelId,
+          },
+      ]);
+    }
+
     return (
       total: forums.length,
       signed: signed,
       skipped: skipped,
       failed: failed,
+      failedForums: failedForums,
     );
+  }
+
+  /// 多账号依次一键签到：为每个账号创建独立凭据视图，**不切换**当前界面会话。
+  Future<
+    List<
+      ({
+        String accountName,
+        int total,
+        int signed,
+        int skipped,
+        int failed,
+        String? error,
+      })
+    >
+  > okSignAllAccounts({
+    void Function(
+      int accountIndex,
+      int accountCount,
+      String accountName,
+      String forumName,
+      String status,
+    )? onProgress,
+  }) async {
+    final accounts = [
+      for (final a in store.accounts)
+        if (a.bduss.isNotEmpty) a,
+    ];
+    final results = <
+      ({
+        String accountName,
+        int total,
+        int signed,
+        int skipped,
+        int failed,
+        String? error,
+      })
+    >[];
+    for (var i = 0; i < accounts.length; i++) {
+      final acc = accounts[i];
+      final name = acc.displayName.isNotEmpty ? acc.displayName : acc.uid;
+      final scopedApi = TiebaApi(
+        dio: api.rawDio,
+        device: api.device,
+        credentialProvider: () => (
+          bduss: acc.bduss,
+          stoken: acc.stoken,
+          tbs: acc.tbs,
+          uid: acc.uid,
+          zid: acc.zid,
+          webCookie: acc.cookie,
+        ),
+      );
+      try {
+        final r = await okSignAll(
+          apiOverride: scopedApi,
+          persistFailed: acc.uid == store.activeUid,
+          onProgress: (_, _, forum, status) => onProgress?.call(
+            i + 1,
+            accounts.length,
+            name,
+            forum,
+            status,
+          ),
+        );
+        results.add((
+          accountName: name,
+          total: r.total,
+          signed: r.signed,
+          skipped: r.skipped,
+          failed: r.failed,
+          error: null,
+        ));
+      } on Object catch (e) {
+        results.add((
+          accountName: name,
+          total: 0,
+          signed: 0,
+          skipped: 0,
+          failed: 0,
+          error: '$e',
+        ));
+      }
+    }
+    return results;
   }
 
   // ---- Thread & SubPosts ----
@@ -385,7 +544,10 @@ class TiebaRepo {
       mark: mark,
       jumpFloorNum: jumpFloorNum,
     );
-    if (recordHistory && page == 1 && res.thread.effectiveId > 0) {
+    if (recordHistory &&
+        !settings.incognitoMode &&
+        page == 1 &&
+        res.thread.effectiveId > 0) {
       store.recordThreadHistory(
         threadId: res.thread.effectiveId,
         title: res.thread.displayTitle,
@@ -396,12 +558,13 @@ class TiebaRepo {
       );
     }
     await _absorbTbs(res.tbs);
+    final lzUid = res.firstFloorPost?.author.id ?? res.thread.author.id;
     return ThreadPageResult(
       thread: res.thread,
       forum: res.forum,
       page: res.page,
       firstFloorPost: res.firstFloorPost,
-      posts: filterPosts(res.posts),
+      posts: filterPosts(res.posts, lzUserId: lzUid),
       sortOptions: res.sortOptions,
       sortType: res.sortType,
       tbs: res.tbs,
@@ -425,7 +588,10 @@ class TiebaRepo {
     );
     return SubPostsPageResult(
       post: res.post,
-      subPosts: filterSubPosts(res.subPosts),
+      subPosts: filterSubPosts(
+        res.subPosts,
+        lzUserId: res.thread?.author.id ?? 0,
+      ),
       page: res.page,
       forum: res.forum,
       thread: res.thread,
@@ -657,12 +823,14 @@ class TiebaRepo {
     int postId = 0,
     required bool agree,
     int objType = 3,
+    int agreeType = 2,
   }) => _write(
     (_) => api.opAgree(
       threadId: threadId,
       postId: postId,
       opType: agree ? 0 : 1,
       objType: objType,
+      agreeType: agreeType,
     ),
   );
 
@@ -695,6 +863,9 @@ class TiebaRepo {
     int? subPostId,
     int? replyUid,
     String? tbsOverride,
+    String vcode = '',
+    String vcodeMd5 = '',
+    String vcodeType = '',
   }) => _write(
     (tbs) => api.addPost(
       forumId: forumId,
@@ -706,6 +877,9 @@ class TiebaRepo {
       subPostId: subPostId,
       replyUid: replyUid,
       tbsOverride: tbs,
+      vcode: vcode,
+      vcodeMd5: vcodeMd5,
+      vcodeType: vcodeType,
     ),
     tbsOverride: tbsOverride,
     refreshTbsFirst: true,
@@ -717,6 +891,9 @@ class TiebaRepo {
     required String title,
     required String content,
     String? tbsOverride,
+    String vcode = '',
+    String vcodeMd5 = '',
+    String vcodeType = '',
   }) => _write(
     (tbs) => api.addThread(
       forumId: forumId,
@@ -725,6 +902,9 @@ class TiebaRepo {
       content: content,
       nameShow: store.currentAccount?.displayName ?? '',
       tbsOverride: tbs,
+      vcode: vcode,
+      vcodeMd5: vcodeMd5,
+      vcodeType: vcodeType,
     ),
     tbsOverride: tbsOverride,
     refreshTbsFirst: true,
@@ -736,6 +916,7 @@ class TiebaRepo {
     int width = 1080,
     int height = 1080,
     bool? saveOrigin,
+    int? waterType,
     void Function(double progress)? onProgress,
   }) => api.uploadPicture(
     file: file,
@@ -743,6 +924,7 @@ class TiebaRepo {
     width: width,
     height: height,
     saveOrigin: saveOrigin ?? settings.loadOriginImage,
+    waterType: waterType ?? settings.picWatermarkType,
     onProgress: onProgress,
   );
 
@@ -793,6 +975,69 @@ class TiebaRepo {
       threadId: threadId,
       mine: mine,
       hide: hide,
+      tbsOverride: tbs,
+    ),
+    tbsOverride: tbsOverride,
+  );
+
+  Future<void> commitPrison({
+    required int forumId,
+    required String forumName,
+    required int days,
+    required String reason,
+    int threadId = 0,
+    int postId = 0,
+    int userId = 0,
+    String userName = '',
+    String portrait = '',
+    String? tbsOverride,
+  }) => _write(
+    (tbs) => api.commitPrison(
+      forumId: forumId,
+      forumName: forumName,
+      days: days,
+      reason: reason,
+      threadId: threadId,
+      postId: postId,
+      userId: userId,
+      userName: userName,
+      portrait: portrait,
+      tbsOverride: tbs,
+    ),
+    tbsOverride: tbsOverride,
+  );
+
+  Future<void> commitGood({
+    required int forumId,
+    required String forumName,
+    required int threadId,
+    required bool isGood,
+    int classifyId = 0,
+    String? tbsOverride,
+  }) => _write(
+    (tbs) => api.commitGood(
+      forumId: forumId,
+      forumName: forumName,
+      threadId: threadId,
+      isGood: isGood,
+      classifyId: classifyId,
+      tbsOverride: tbs,
+    ),
+    tbsOverride: tbsOverride,
+  );
+
+  Future<void> commitTop({
+    required int forumId,
+    required String forumName,
+    required int threadId,
+    required bool isTop,
+    String? tbsOverride,
+  }) => _write(
+    (tbs) => api.commitTop(
+      forumId: forumId,
+      forumName: forumName,
+      threadId: threadId,
+      isTop: isTop,
       tbsOverride: tbs,
     ),
     tbsOverride: tbsOverride,

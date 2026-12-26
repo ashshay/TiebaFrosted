@@ -1,12 +1,46 @@
 import '../core/html_text.dart';
 import '../data/models.dart';
 
+/// 看图器图片所属楼层与作者元数据。
+class ViewerImageMeta {
+  const ViewerImageMeta({
+    this.postId = 0,
+    this.floor = 0,
+    this.authorName = '',
+  });
+
+  final int postId;
+  final int floor;
+  final String authorName;
+
+  String get label {
+    final parts = <String>[
+      if (floor > 0) '$floor楼',
+      if (authorName.trim().isNotEmpty) authorName.trim(),
+    ];
+    return parts.join(' · ');
+  }
+
+  bool get isValid => floor > 0 || authorName.trim().isNotEmpty;
+}
+
 /// 一条帖子里的图片按「楼层顺序」摊平：主楼在前，后面跟着各楼层。
 ///
 /// 看图页拿这一份列表就能左右滑动连着看，不用再关心某张图原本在哪一层；
 /// 列表里的节点和楼层内容里的是同一批实例，点图时按下标就能对上。
 List<RichImageNode> imagesInPosts(Iterable<TiebaPost> posts) => [
   for (final post in posts) ...post.content.whereType<RichImageNode>(),
+];
+
+/// 与 [imagesInPosts] 一一对应的所属楼层/作者元数据列表。
+List<ViewerImageMeta> imageMetasInPosts(Iterable<TiebaPost> posts) => [
+  for (final post in posts)
+    for (final _ in post.content.whereType<RichImageNode>())
+      ViewerImageMeta(
+        postId: post.id,
+        floor: post.floor,
+        authorName: post.author.displayName,
+      ),
 ];
 
 /// 楼中楼页的图片顺序：被点开的那层楼在前，后面跟着各条楼中楼。

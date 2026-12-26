@@ -201,25 +201,34 @@ class AutoSignScheduler {
     try {
       final result = signRunner != null
           ? await signRunner!()
-          : await repo.okSignAll(
-              onProgress: notify
-                  ? (current, total, forum, status) {
-                      unawaited(
-                        _notifier.report(
-                          OkSignProgress.step(
-                            headline: '定时自动签到',
-                            current: current,
-                            total: total,
-                            forum: forum,
-                            status: status,
-                          ),
-                          accent: accent,
-                          requestPermission: false,
-                        ),
-                      );
-                    }
-                  : null,
-            );
+          : await repo
+                .okSignAll(
+                  onProgress: notify
+                      ? (current, total, forum, status) {
+                          unawaited(
+                            _notifier.report(
+                              OkSignProgress.step(
+                                headline: '定时自动签到',
+                                current: current,
+                                total: total,
+                                forum: forum,
+                                status: status,
+                              ),
+                              accent: accent,
+                              requestPermission: false,
+                            ),
+                          );
+                        }
+                      : null,
+                )
+                .then(
+                  (r) => (
+                    total: r.total,
+                    signed: r.signed,
+                    skipped: r.skipped,
+                    failed: r.failed,
+                  ),
+                );
       if (_disposed) return false;
       final summary = result.total == 0
           ? '还没有关注任何贴吧'

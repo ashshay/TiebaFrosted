@@ -23,8 +23,10 @@ class FrostedStore extends ChangeNotifier {
   List<BlockRule> _blocks = [];
   Set<String> _topForums = {};
   List<HistoryRecord> _visitedForums = [];
+  Set<int> _readThreadIds = {};
   int _topForumsVersion = 0;
   int _visitedForumsVersion = 0;
+  int _readThreadsVersion = 0;
   /// 本机给吧友起的外号：uid → 备注。只存本地，不写回贴吧。
   Map<String, String> _remarks = {};
   int _remarksVersion = 0;
@@ -44,6 +46,13 @@ class FrostedStore extends ChangeNotifier {
 
   /// 供 `context.select` 按标量订阅「经过贴吧」变更。
   int get visitedForumsVersion => _visitedForumsVersion;
+
+  /// 供 `context.select` 按标量订阅已读帖子集合变更。
+  int get readThreadsVersion => _readThreadsVersion;
+
+  /// 判断帖子是否已在本地阅读历史中。
+  bool isThreadRead(int threadId) =>
+      threadId > 0 && _readThreadIds.contains(threadId);
 
   /// 供 `context.select` 按标量订阅备注变更（换账号后也会变）。
   int get remarksVersion => _remarksVersion;
@@ -84,8 +93,14 @@ class FrostedStore extends ChangeNotifier {
     _regexCache.clear();
     _topForums = await db.getTopForums();
     _visitedForums = await db.getHistory(type: 1, limit: 20);
+    final readHistory = await db.getHistory(type: 2, limit: 2000);
+    _readThreadIds = {
+      for (final h in readHistory)
+        if ((int.tryParse(h.itemId) ?? 0) > 0) int.parse(h.itemId),
+    };
     _topForumsVersion++;
     _visitedForumsVersion++;
+    _readThreadsVersion++;
     _remarks = _readRemarks();
     _remarksVersion++;
     final savedUid = prefs.getString('active_account_uid');
@@ -372,6 +387,19 @@ class FrostedStore extends ChangeNotifier {
     return false;
   }
 
+  /// 是否命中用户白名单（用于低等级回复过滤等放行逻辑）。
+  bool isUserWhitelisted({String userName = '', String userUid = ''}) {
+    final lowerUser = userName.toLowerCase();
+    for (final r in _blocks) {
+      if (!r.isWhitelist || r.type != BlockRuleType.user) continue;
+      final val = r.value.trim();
+      if (val.isEmpty) continue;
+      if (userUid.isNotEmpty && userUid == val) return true;
+      if (lowerUser.isNotEmpty && lowerUser == val.toLowerCase()) return true;
+    }
+    return false;
+  }
+
   // ---- History & Drafts helpers ----
 
   Future<void> recordThreadHistory({
@@ -379,8 +407,8 @@ class FrostedStore extends ChangeNotifier {
     required String title,
     required String forumName,
     String avatar = '',
-  }) {
-    return db.upsertHistory(
+  }) async {
+    await db.upsertHistory(
       HistoryRecord(
         type: 2,
         itemId: '$threadId',
@@ -391,6 +419,29 @@ class FrostedStore extends ChangeNotifier {
         timestamp: DateTime.now().millisecondsSinceEpoch,
       ),
     );
+    if (threadId > 0 && _readThreadIds.add(threadId)) {
+      _readThreadsVersion++;
+      notifyListeners();
+    }
+  }
+
+  /// 从数据库重读已读帖子 ID 集合（清空或删除历史后调用）。
+  Future<void> reloadReadThreads() async {
+    final readHistory = await db.getHistory(type: 2, limit: 2000);
+    _readThreadIds = {
+      for (final h in readHistory)
+        if ((int.tryParse(h.itemId) ?? 0) > 0) int.parse(h.itemId),
+    };
+    _readThreadsVersion++;
+    notifyListeners();
+  }
+
+  /// 清空内存中的已读帖子标记。
+  void clearReadThreadIds() {
+    if (_readThreadIds.isEmpty) return;
+    _readThreadIds.clear();
+    _readThreadsVersion++;
+    notifyListeners();
   }
 
   Future<void> recordForumHistory({

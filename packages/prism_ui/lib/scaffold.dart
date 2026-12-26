@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/context.dart';
 import 'package:prism_ui/icons/icons.dart';
+import 'package:prism_ui/m3_glass.dart';
 import 'package:prism_ui/metrics.dart';
 import 'package:prism_ui/models.dart';
 import 'package:prism_ui/surface.dart';
@@ -118,8 +119,11 @@ class _PrismScaffoldState extends State<PrismScaffold> {
 
   bool _onScrollNotification(ScrollNotification notification) {
     if (notification.metrics.axis == Axis.vertical && notification.depth == 0) {
-      final under = notification.metrics.pixels > 2.0;
-      if (_scrolledUnder.value != under) {
+      final pixels = notification.metrics.pixels;
+      final current = _scrolledUnder.value;
+      // 迟滞阈值：> 4dp 进入 Scrolled-Under，<= 0.5dp 退出，避免顶栏模糊在首行边缘抖动。
+      final under = current ? pixels > 0.5 : pixels > 4.0;
+      if (current != under) {
         _scrolledUnder.value = under;
       }
     }
@@ -609,35 +613,36 @@ class _ScaffoldFrame extends StatelessWidget {
         padding: bodyData.padding.copyWith(top: barHeight),
       );
     }
-    return Surface(
-      color: backgroundColor ?? Theme.of(context).scaffoldBackgroundColor,
-      child: Stack(
-        children: [
+    final stack = Stack(
+      children: [
+        Positioned(
+          left: 0,
+          top: 0,
+          right: 0,
+          bottom: resize ? mediaQuery.viewInsets.bottom : 0,
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: MediaQuery(data: bodyData, child: body),
+          ),
+        ),
+        if (bar != null)
           Positioned(
             left: 0,
             top: 0,
             right: 0,
-            bottom: resize ? mediaQuery.viewInsets.bottom : 0,
-            child: Align(
-              alignment: Alignment.topLeft,
-              child: MediaQuery(data: bodyData, child: body),
-            ),
-          ),
-          if (bar != null)
-            Positioned(
-              left: 0,
-              top: 0,
-              right: 0,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: barHeight),
-                child: MediaQuery(
-                  data: mediaQuery.removePadding(removeBottom: true),
-                  child: bar,
-                ),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: barHeight),
+              child: MediaQuery(
+                data: mediaQuery.removePadding(removeBottom: true),
+                child: bar,
               ),
             ),
-        ],
-      ),
+          ),
+      ],
+    );
+    return Surface(
+      color: backgroundColor ?? Theme.of(context).scaffoldBackgroundColor,
+      child: context.isM3 ? BackdropGroup(child: stack) : stack,
     );
   }
 }
@@ -1010,65 +1015,82 @@ class _M3CollapsingAppBarDelegate extends SliverPersistentHeaderDelegate {
         .of(context)
         .copyWith(color: scheme.onSurface);
 
-    return ColoredBox(
-      color: bg,
-      child: Padding(
-        padding: EdgeInsets.only(top: topPadding),
-        child: Stack(
-          fit: StackFit.expand,
-          clipBehavior: Clip.hardEdge,
-          children: [
-            // 展开态大标题与附加内容
-            if (expandedOpacity > 0.01)
-              Positioned(
-                left: 16,
-                right: 16,
-                bottom: 14,
-                child: Opacity(
-                  opacity: expandedOpacity,
-                  child: expandedContent ??
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: expandedStyle,
-                      ),
-                ),
-              ),
-            // 紧凑 64dp 顶栏行
+    final isGlassOn = context.isM3GlassOn;
+    final hasBackdrop = context.hasBackdrop;
+    final barActive = overlapsContent || t > 0.02 || hasBackdrop;
+    final headerContent = Padding(
+      padding: EdgeInsets.only(top: topPadding),
+      child: Stack(
+        fit: StackFit.expand,
+        clipBehavior: Clip.hardEdge,
+        children: [
+          // 展开态大标题与附加内容
+          if (expandedOpacity > 0.01)
             Positioned(
-              left: 0,
-              right: 0,
-              top: 0,
-              height: m3ToolbarHeight,
-              child: Row(
-                children: [
-                  if (leading != null)
-                    leading!
-                  else
-                    const SizedBox(width: 16),
-                  Expanded(
-                    child: Opacity(
-                      opacity: size == M3AppBarSize.small
-                          ? 1.0
-                          : collapsedOpacity,
-                      child: Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: collapsedStyle,
-                      ),
+              left: 16,
+              right: 16,
+              bottom: 14,
+              child: Opacity(
+                opacity: expandedOpacity,
+                child: expandedContent ??
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: expandedStyle,
                     ),
-                  ),
-                  ...actions,
-                  const SizedBox(width: 4),
-                ],
               ),
             ),
-          ],
-        ),
+          // 紧凑 64dp 顶栏行
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 0,
+            height: m3ToolbarHeight,
+            child: Row(
+              children: [
+                if (leading != null)
+                  leading!
+                else
+                  const SizedBox(width: 16),
+                Expanded(
+                  child: Opacity(
+                    opacity: size == M3AppBarSize.small
+                        ? 1.0
+                        : collapsedOpacity,
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: collapsedStyle,
+                    ),
+                  ),
+                ),
+                ...actions,
+                const SizedBox(width: 4),
+              ],
+            ),
+          ),
+        ],
       ),
     );
+
+    if (isGlassOn) {
+      final under = overlapsContent || t > 0.02;
+      return M3GlassSurface(
+        tier: M3GlassTier.chrome,
+        baseColor: under ? scrolledUnderColor : backgroundColor,
+        baseAlpha: under ? 0.74 : (hasBackdrop ? 0.60 : null),
+        baseSigma: under ? 16.0 : (hasBackdrop ? 10.0 : 0.0),
+        active: barActive,
+        borderEdges: M3GlassBorderEdges.bottom,
+        animate: false,
+        enableSheen: false,
+        child: headerContent,
+      );
+    }
+
+    return ColoredBox(color: bg, child: headerContent);
   }
 
   @override

@@ -135,17 +135,50 @@ void main() {
       // 再切回 M3 记住刚才的选择
       await settings.setUiStyle(UiStyle.material3);
       expect(settings.activeColorStyle, ColorStyle.fidelity);
+
+      // 默认轻雾 + 贴底毛玻璃，可独立修改与持久化且不污染 Prism 键
+      expect(settings.m3GlassMode, M3GlassMode.subtle);
+      expect(settings.m3DockLayout, M3DockLayout.fixed);
+      await settings.setM3GlassMode(M3GlassMode.full);
+      await settings.setM3GlassOpacity(0.64);
+      await settings.setM3GlassBlur(0.8);
+      await settings.setM3DockLayout(M3DockLayout.floating);
+      final reloaded = FrostedSettings(prefs);
+      expect(reloaded.m3GlassMode, M3GlassMode.full);
+      expect(reloaded.m3GlassOpacity, closeTo(0.64, 0.001));
+      expect(reloaded.m3GlassBlur, closeTo(0.8, 0.001));
+      expect(reloaded.m3DockLayout, M3DockLayout.floating);
+      expect(reloaded.dockLayout, DockLayout.fixed);
+      expect(reloaded.liquidGlass, LiquidGlassLevel.ultra);
     });
   });
 
   group('M3 视觉、材质、纯黑与对比度', () {
-    testWidgets('M3 下 LiquidGlassScope 为 false，且无组件级 BackdropFilter', (
+    testWidgets('M3 默认轻雾档下 LiquidGlassScope 为 false 且底栏启用 BackdropFilter', (
       tester,
     ) async {
       final settings = await _pumpFullApp(
         tester,
         initialPrefs: {
           'ui_style': UiStyle.material3.index,
+          'liquid_glass': LiquidGlassLevel.ultra.index,
+        },
+      );
+      expect(settings.liquidGlass, LiquidGlassLevel.ultra);
+      expect(settings.m3GlassMode, M3GlassMode.subtle);
+      final ctx = tester.element(find.byType(AdaptiveShellScaffold));
+      expect(LiquidGlassScope.of(ctx), isFalse);
+      expect(find.byType(BackdropFilter), findsWidgets);
+    });
+
+    testWidgets('M3 off 档下 LiquidGlassScope 为 false 且无组件级 BackdropFilter', (
+      tester,
+    ) async {
+      final settings = await _pumpFullApp(
+        tester,
+        initialPrefs: {
+          'ui_style': UiStyle.material3.index,
+          'm3_glass_mode': M3GlassMode.off.indexValue,
           'liquid_glass': LiquidGlassLevel.ultra.index,
         },
       );
@@ -249,6 +282,51 @@ void main() {
       }
     });
 
+    testWidgets('M3 悬浮胶囊底栏各页面居中对齐且与液态玻璃底栏等宽，FAB 抬升于右上方 16dp', (
+      tester,
+    ) async {
+      await _pumpFullApp(
+        tester,
+        size: const Size(412, 915),
+        loggedIn: true,
+        initialPrefs: {
+          'ui_style': UiStyle.material3.index,
+          'm3_dock_layout': M3DockLayout.floating.indexValue,
+        },
+      );
+      final barRect = tester.getRect(find.byType(M3FloatingNavigationBar));
+      final fabRect = tester.getRect(find.byType(FloatingActionButton));
+      expect(barRect.height, closeTo(m3FloatingBarHeight, 0.5));
+      expect(barRect.width, closeTo(dockBarWidthFor(412, 4), 0.5));
+      expect(barRect.center.dx, closeTo(206.0, 0.5));
+      expect(barRect.top - fabRect.bottom, closeTo(16.0, 0.5));
+
+      // 切换到其他页面时底栏左右位置与长度完全对齐
+      await tester.tap(find.text('动态'));
+      await tester.pumpAndSettle();
+      final feedBarRect = tester.getRect(find.byType(M3FloatingNavigationBar));
+      expect(feedBarRect.left, closeTo(barRect.left, 0.01));
+      expect(feedBarRect.width, closeTo(barRect.width, 0.01));
+
+      // 切回首页后再测 360dp 窄屏，确保 homeFab 可见
+      await tester.tap(find.text('首页'));
+      await tester.pumpAndSettle();
+
+      await _pumpFullApp(
+        tester,
+        size: const Size(360, 800),
+        loggedIn: true,
+        initialPrefs: {
+          'ui_style': UiStyle.material3.index,
+          'm3_dock_layout': M3DockLayout.floating.indexValue,
+        },
+      );
+      final narrowBar = tester.getRect(find.byType(M3FloatingNavigationBar));
+      final narrowFab = tester.getRect(find.byType(FloatingActionButton));
+      expect(narrowBar.width, closeTo(dockBarWidthFor(360, 4), 0.5));
+      expect(narrowBar.top - narrowFab.bottom, closeTo(16.0, 0.5));
+    });
+
     testWidgets('M3 我的页面用户卡片与设置分组卡片左右边缘对齐', (tester) async {
       await _pumpFullApp(
         tester,
@@ -335,6 +413,27 @@ void main() {
       expect(find.byType(NavigationDock), findsNothing);
       expect(find.byType(NavigationSidebar), findsNothing);
       expect(find.byType(TwoPaneScaffold), findsNothing);
+    });
+
+    testWidgets('调节 M3 透明度与模糊度时实时更新作用域参数且无背景图下不触发 ThemeData 重建', (
+      tester,
+    ) async {
+      final settings = await _pumpFullApp(
+        tester,
+        size: const Size(412, 915),
+        initialPrefs: {'ui_style': UiStyle.material3.index},
+      );
+      final beforeTheme = Theme.of(
+        tester.element(find.byType(AdaptiveShellScaffold)),
+      );
+      await settings.setM3GlassOpacity(0.58);
+      await settings.setM3GlassBlur(1.4);
+      await tester.pump();
+
+      final ctx = tester.element(find.byType(AdaptiveShellScaffold));
+      expect(ctx.m3Glass.opacity, closeTo(0.58, 0.001));
+      expect(ctx.m3Glass.blurScale, closeTo(1.4, 0.001));
+      expect(identical(Theme.of(ctx), beforeTheme), isTrue);
     });
   });
 }

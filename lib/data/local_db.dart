@@ -10,7 +10,122 @@ import 'im_proto.dart';
 
 export 'im_models.dart';
 
-/// 本地数据库条目模型（对应 TiebaLite Room 6 张表：accounts / blocks / drafts / history / search_history / top_forums）。
+class OfflineThreadRecord {
+  const OfflineThreadRecord({
+    required this.threadId,
+    this.forumId = 0,
+    this.forumName = '',
+    this.title = '',
+    this.authorName = '',
+    this.postCount = 0,
+    this.mediaBytes = 0,
+    this.savedAt = 0,
+    required this.threadJson,
+  });
+
+  final int threadId;
+  final int forumId;
+  final String forumName;
+  final String title;
+  final String authorName;
+  final int postCount;
+  final int mediaBytes;
+  final int savedAt;
+  final String threadJson;
+
+  Map<String, Object?> toMap() => {
+    'thread_id': threadId,
+    'forum_id': forumId,
+    'forum_name': forumName,
+    'title': title,
+    'author_name': authorName,
+    'post_count': postCount,
+    'media_bytes': mediaBytes,
+    'saved_at': savedAt,
+    'thread_json': threadJson,
+  };
+
+  factory OfflineThreadRecord.fromMap(Map<String, Object?> m) =>
+      OfflineThreadRecord(
+        threadId: (m['thread_id'] as num?)?.toInt() ?? 0,
+        forumId: (m['forum_id'] as num?)?.toInt() ?? 0,
+        forumName: (m['forum_name'] ?? '').toString(),
+        title: (m['title'] ?? '').toString(),
+        authorName: (m['author_name'] ?? '').toString(),
+        postCount: (m['post_count'] as num?)?.toInt() ?? 0,
+        mediaBytes: (m['media_bytes'] as num?)?.toInt() ?? 0,
+        savedAt: (m['saved_at'] as num?)?.toInt() ?? 0,
+        threadJson: (m['thread_json'] ?? '').toString(),
+      );
+}
+
+class OfflinePostRecord {
+  const OfflinePostRecord({
+    required this.threadId,
+    required this.postId,
+    this.floor = 0,
+    this.isFirst = false,
+    required this.postJson,
+  });
+
+  final int threadId;
+  final int postId;
+  final int floor;
+  final bool isFirst;
+  final String postJson;
+
+  Map<String, Object?> toMap() => {
+    'thread_id': threadId,
+    'post_id': postId,
+    'floor': floor,
+    'is_first': isFirst ? 1 : 0,
+    'post_json': postJson,
+  };
+
+  factory OfflinePostRecord.fromMap(Map<String, Object?> m) =>
+      OfflinePostRecord(
+        threadId: (m['thread_id'] as num?)?.toInt() ?? 0,
+        postId: (m['post_id'] as num?)?.toInt() ?? 0,
+        floor: (m['floor'] as num?)?.toInt() ?? 0,
+        isFirst: ((m['is_first'] as num?)?.toInt() ?? 0) != 0,
+        postJson: (m['post_json'] ?? '').toString(),
+      );
+}
+
+class CustomStickerRecord {
+  const CustomStickerRecord({
+    this.id = 0,
+    required this.groupName,
+    required this.filePath,
+    this.displayName = '',
+    this.createdAt = 0,
+  });
+
+  final int id;
+  final String groupName;
+  final String filePath;
+  final String displayName;
+  final int createdAt;
+
+  Map<String, Object?> toMap() => {
+    if (id > 0) 'id': id,
+    'group_name': groupName,
+    'file_path': filePath,
+    'display_name': displayName,
+    'created_at': createdAt,
+  };
+
+  factory CustomStickerRecord.fromMap(Map<String, Object?> m) =>
+      CustomStickerRecord(
+        id: (m['id'] as num?)?.toInt() ?? 0,
+        groupName: (m['group_name'] ?? '默认').toString(),
+        filePath: (m['file_path'] ?? '').toString(),
+        displayName: (m['display_name'] ?? '').toString(),
+        createdAt: (m['created_at'] as num?)?.toInt() ?? 0,
+      );
+}
+
+/// 本地数据库条目模型（对应 TiebaLite Room 6 张表 + IM / 进度 / 离线帖 / 自定义表情）。
 class AccountRecord {
   const AccountRecord({
     required this.uid,
@@ -311,6 +426,10 @@ class LocalDb {
   final Map<String, ImConversationRecord> _memImConversations = {};
   final List<ImMessageRecord> _memImMessages = [];
   final Map<int, ThreadProgressRecord> _memThreadProgress = {};
+  final Map<int, OfflineThreadRecord> _memOfflineThreads = {};
+  final Map<int, List<OfflinePostRecord>> _memOfflinePosts = {};
+  final List<CustomStickerRecord> _memStickers = [];
+  int _memStickerSeq = 1;
   int _memImMsgSeq = 1;
 
   static Future<void> _createImTables(Database db) async {
@@ -412,6 +531,45 @@ class LocalDb {
     ''');
   }
 
+  static Future<void> _createV4Tables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS offline_threads (
+        thread_id INTEGER PRIMARY KEY,
+        forum_id INTEGER NOT NULL DEFAULT 0,
+        forum_name TEXT NOT NULL DEFAULT '',
+        title TEXT NOT NULL DEFAULT '',
+        author_name TEXT NOT NULL DEFAULT '',
+        post_count INTEGER NOT NULL DEFAULT 0,
+        media_bytes INTEGER NOT NULL DEFAULT 0,
+        saved_at INTEGER NOT NULL DEFAULT 0,
+        thread_json TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS offline_posts (
+        thread_id INTEGER NOT NULL,
+        post_id INTEGER NOT NULL,
+        floor INTEGER NOT NULL DEFAULT 0,
+        is_first INTEGER NOT NULL DEFAULT 0,
+        post_json TEXT NOT NULL,
+        PRIMARY KEY (thread_id, post_id)
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_offline_posts_floor
+      ON offline_posts (thread_id, floor ASC)
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS custom_stickers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        group_name TEXT NOT NULL DEFAULT '默认',
+        file_path TEXT NOT NULL,
+        display_name TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL DEFAULT 0
+      )
+    ''');
+  }
+
   static Future<void> _tryAlter(Database db, String sql) async {
     try {
       await db.execute(sql);
@@ -424,7 +582,7 @@ class LocalDb {
     final path = await databasePath();
     final db = await openDatabase(
       path,
-      version: 3,
+      version: 4,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE accounts (
@@ -487,6 +645,7 @@ class LocalDb {
         ''');
         await _createImTables(db);
         await _createThreadProgressTable(db);
+        await _createV4Tables(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -506,6 +665,9 @@ class LocalDb {
             'ALTER TABLE im_conversations ADD COLUMN muted INTEGER NOT NULL DEFAULT 0',
           );
           await _createThreadProgressTable(db);
+        }
+        if (oldVersion < 4) {
+          await _createV4Tables(db);
         }
       },
     );
@@ -1113,6 +1275,194 @@ class LocalDb {
       'im_messages',
       where: 'account_uid = ? AND peer_uid = ?',
       whereArgs: [accountUid, peerUid],
+    );
+  }
+
+  // ---- Offline Threads ----
+
+  Future<void> saveOfflineThread({
+    required OfflineThreadRecord thread,
+    required List<OfflinePostRecord> posts,
+  }) async {
+    if (_isMemory) {
+      _memOfflineThreads[thread.threadId] = thread;
+      _memOfflinePosts[thread.threadId] = List<OfflinePostRecord>.from(posts)
+        ..sort((a, b) => a.floor.compareTo(b.floor));
+      return;
+    }
+    await _db!.transaction((txn) async {
+      await txn.insert(
+        'offline_threads',
+        thread.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      await txn.delete(
+        'offline_posts',
+        where: 'thread_id = ?',
+        whereArgs: [thread.threadId],
+      );
+      for (final p in posts) {
+        await txn.insert(
+          'offline_posts',
+          p.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
+  }
+
+  Future<List<OfflineThreadRecord>> getOfflineThreads() async {
+    if (_isMemory) {
+      final list = _memOfflineThreads.values.toList()
+        ..sort((a, b) => b.savedAt.compareTo(a.savedAt));
+      return list;
+    }
+    final rows = await _db!.query(
+      'offline_threads',
+      orderBy: 'saved_at DESC',
+    );
+    return rows.map(OfflineThreadRecord.fromMap).toList();
+  }
+
+  Future<OfflineThreadRecord?> getOfflineThread(int threadId) async {
+    if (_isMemory) return _memOfflineThreads[threadId];
+    final rows = await _db!.query(
+      'offline_threads',
+      where: 'thread_id = ?',
+      whereArgs: [threadId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return OfflineThreadRecord.fromMap(rows.first);
+  }
+
+  Future<List<OfflinePostRecord>> getOfflinePosts(int threadId) async {
+    if (_isMemory) {
+      return List<OfflinePostRecord>.from(
+        _memOfflinePosts[threadId] ?? const [],
+      );
+    }
+    final rows = await _db!.query(
+      'offline_posts',
+      where: 'thread_id = ?',
+      whereArgs: [threadId],
+      orderBy: 'floor ASC, post_id ASC',
+    );
+    return rows.map(OfflinePostRecord.fromMap).toList();
+  }
+
+  Future<void> deleteOfflineThread(int threadId) async {
+    if (_isMemory) {
+      _memOfflineThreads.remove(threadId);
+      _memOfflinePosts.remove(threadId);
+      return;
+    }
+    await _db!.transaction((txn) async {
+      await txn.delete(
+        'offline_posts',
+        where: 'thread_id = ?',
+        whereArgs: [threadId],
+      );
+      await txn.delete(
+        'offline_threads',
+        where: 'thread_id = ?',
+        whereArgs: [threadId],
+      );
+    });
+  }
+
+  Future<void> clearOfflineThreads() async {
+    if (_isMemory) {
+      _memOfflineThreads.clear();
+      _memOfflinePosts.clear();
+      return;
+    }
+    await _db!.transaction((txn) async {
+      await txn.delete('offline_posts');
+      await txn.delete('offline_threads');
+    });
+  }
+
+  // ---- Custom Stickers ----
+
+  Future<int> addCustomSticker(CustomStickerRecord record) async {
+    if (_isMemory) {
+      final id = _memStickerSeq++;
+      _memStickers.add(
+        CustomStickerRecord(
+          id: id,
+          groupName: record.groupName,
+          filePath: record.filePath,
+          displayName: record.displayName,
+          createdAt: record.createdAt,
+        ),
+      );
+      return id;
+    }
+    return _db!.insert('custom_stickers', record.toMap());
+  }
+
+  Future<List<CustomStickerRecord>> getCustomStickers({
+    String? groupName,
+  }) async {
+    if (_isMemory) {
+      return [
+        for (final s in _memStickers)
+          if (groupName == null || s.groupName == groupName) s,
+      ];
+    }
+    final rows = await _db!.query(
+      'custom_stickers',
+      where: groupName == null ? null : 'group_name = ?',
+      whereArgs: groupName == null ? null : [groupName],
+      orderBy: 'created_at ASC, id ASC',
+    );
+    return rows.map(CustomStickerRecord.fromMap).toList();
+  }
+
+  Future<void> deleteCustomSticker(int id) async {
+    if (_isMemory) {
+      _memStickers.removeWhere((s) => s.id == id);
+      return;
+    }
+    await _db!.delete('custom_stickers', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<void> renameStickerGroup(String oldName, String newName) async {
+    final clean = newName.trim();
+    if (clean.isEmpty || oldName == clean) return;
+    if (_isMemory) {
+      for (var i = 0; i < _memStickers.length; i++) {
+        final s = _memStickers[i];
+        if (s.groupName == oldName) {
+          _memStickers[i] = CustomStickerRecord(
+            id: s.id,
+            groupName: clean,
+            filePath: s.filePath,
+            displayName: s.displayName,
+            createdAt: s.createdAt,
+          );
+        }
+      }
+      return;
+    }
+    await _db!.update(
+      'custom_stickers',
+      {'group_name': clean},
+      where: 'group_name = ?',
+      whereArgs: [oldName],
+    );
+  }
+
+  Future<void> deleteStickerGroup(String groupName) async {
+    if (_isMemory) {
+      _memStickers.removeWhere((s) => s.groupName == groupName);
+      return;
+    }
+    await _db!.delete(
+      'custom_stickers',
+      where: 'group_name = ?',
+      whereArgs: [groupName],
     );
   }
 }

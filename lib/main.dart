@@ -7,6 +7,7 @@ import 'app.dart';
 import 'core/device.dart';
 import 'data/api.dart';
 import 'data/cookie_vault.dart';
+import 'data/custom_font.dart';
 import 'data/local_db.dart';
 import 'data/media_saver.dart';
 import 'data/repo.dart';
@@ -48,6 +49,9 @@ Future<void> main(List<String> args) async {
   unawaited(PredictiveBackCompat.probe());
   installPredictiveBackProbes();
   final settings = FrostedSettings(prefs);
+  if (settings.customFontPath.isNotEmpty) {
+    await CustomFontService.loadFromPath(settings.customFontPath);
+  }
   // 冷启动计数：「求 Star」页从第二次进入起出现，看到过一次就永不再弹。
   settings.registerLaunch();
   final device = await TiebaDevice.load(_PrefsDeviceKv(prefs));

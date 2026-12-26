@@ -6,6 +6,7 @@ import 'package:prism_ui/color.dart';
 import 'package:prism_ui/common_button.dart';
 import 'package:prism_ui/context.dart';
 import 'package:prism_ui/icons/icons.dart';
+import 'package:prism_ui/m3_glass.dart';
 import 'package:prism_ui/measure.dart';
 import 'package:prism_ui/metrics.dart';
 import 'package:prism_ui/shape.dart';
@@ -216,11 +217,7 @@ class Card extends StatelessWidget {
     };
     final side = isM3 && variant == CardVariant.outlined
         ? BorderSide(color: colorScheme.outlineVariant)
-        : (isM3 && fill.a < 0.999
-              ? BorderSide(
-                  color: colorScheme.outlineVariant.withValues(alpha: 0.25),
-                )
-              : BorderSide.none);
+        : (isM3 ? m3ReadingBorderSide(context, fill: fill) : BorderSide.none);
     final resolvedShape =
         shape ??
         styleShape(

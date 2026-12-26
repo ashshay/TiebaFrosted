@@ -24,7 +24,7 @@ import '../widgets/remote_image.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/thread_card.dart';
 
-/// 贴吧主页：折叠头 + 关注/签到 + 帖子分区（最新 / 精品 / 吧内分区）+ 发帖/吧资料/吧规。
+/// 贴吧主页：折叠头 + 关注/签到 + 帖子分区（最新 / 热门 / 精品 / 吧内分区）+ 发帖/吧资料/吧规。
 class ForumPage extends StatefulWidget {
   const ForumPage({
     super.key,
@@ -41,8 +41,12 @@ class ForumPage extends StatefulWidget {
 
 class _ForumPageState extends State<ForumPage> {
   static const _latestKey = 'latest';
+  static const _hotKey = 'hot';
   static const _goodKey = 'good';
   static const _tabKeyPrefix = 'tab-';
+
+  /// 贴吧 `frs/page` 吧内热门排序值（有 `1:13:热门` 分区的贴吧返回服务端吧内热门流）。
+  static const int _frsHotSortType = 3;
 
   /// 首页/刷新时若 `frs/page` 的 `thread_list` 非置顶帖太少（例如只剩置顶帖），
   /// 立即从同响应下发的 `thread_id_list` 自动补齐，最多连续补拉 3 批（每批 30 条）。
@@ -54,6 +58,7 @@ class _ForumPageState extends State<ForumPage> {
 
   TiebaForum _forum = const TiebaForum();
   List<ForumTab> _generalTabs = const [];
+  bool _hasHotTab = true;
   String _tbs = '';
   String _section = _latestKey;
   bool _signing = false;
@@ -67,6 +72,9 @@ class _ForumPageState extends State<ForumPage> {
   @override
   void initState() {
     super.initState();
+    if (context.read<FrostedSettings>().defaultSortType == 2) {
+      _section = _hotKey;
+    }
     _scroll.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -81,11 +89,12 @@ class _ForumPageState extends State<ForumPage> {
   }
 
   // ---------------------------------------------------------------------------
-  // 分区模型：最新（带排序菜单）/ 精品 / 吧内通用分区
+  // 分区模型：最新（带排序菜单）/ 热门 / 精品 / 吧内通用分区
   // ---------------------------------------------------------------------------
 
   List<CapsuleTabItem<String>> get _stripTabs => [
     CapsuleTabItem(value: _latestKey, label: '最新', onMenuTap: _pickLatestSort),
+    const CapsuleTabItem(value: _hotKey, label: '热门'),
     const CapsuleTabItem(value: _goodKey, label: '精品'),
     for (final tab in _generalTabs)
       CapsuleTabItem(
@@ -115,8 +124,10 @@ class _ForumPageState extends State<ForumPage> {
 
   int _initialSortFor(String key) {
     if (key == _latestKey) {
-      return context.read<FrostedSettings>().defaultSortType.clamp(0, 1);
+      final saved = context.read<FrostedSettings>().defaultSortType;
+      return saved == 1 ? 1 : 0;
     }
+    if (key == _hotKey) return _frsHotSortType;
     if (key == _goodKey) return -1;
     final menu = _tabOf(key)?.sortMenu ?? const <TiebaSortOption>[];
     return menu.isEmpty ? -1 : menu.first.sortType;
@@ -198,7 +209,9 @@ class _ForumPageState extends State<ForumPage> {
         return;
       }
 
-      final sortType = key == _goodKey ? -1 : state.sortType;
+      final sortType = key == _goodKey
+          ? -1
+          : (key == _hotKey ? _frsHotSortType : state.sortType);
       // 置顶帖与部分楼层不在 thread_list 里，只给 id，按 30 个一批补齐。
       if (!refresh && state.pending.isNotEmpty) {
         final batch = state.pending.take(30).toList();
@@ -237,11 +250,18 @@ class _ForumPageState extends State<ForumPage> {
       final hasTabInfo = res.navTabs.isNotEmpty || res.tabs.isNotEmpty;
       final forumId = res.forum.id > 0 ? res.forum.id : _forum.id;
       final forumName = res.forum.name.isNotEmpty ? res.forum.name : _forumName;
+      final nextHasHotTab = hasTabInfo ? res.hasHotTab : _hasHotTab;
+      final incomingThreads = key == _hotKey && !nextHasHotTab
+          ? _rankThreadsByHeat(res.threads)
+          : res.threads;
       setState(() {
         if (res.forum.name.isNotEmpty) _forum = res.forum;
         if (res.tbs.isNotEmpty) _tbs = res.tbs;
-        if (hasTabInfo) _generalTabs = generalTabs;
-        _mergeThreads(state, res.threads, refresh: refresh);
+        if (hasTabInfo) {
+          _generalTabs = generalTabs;
+          _hasHotTab = res.hasHotTab;
+        }
+        _mergeThreads(state, incomingThreads, refresh: refresh);
         state.pending = remaining;
         state.page = nextPage;
         state.serverHasMore = res.page.hasMore;
@@ -296,6 +316,26 @@ class _ForumPageState extends State<ForumPage> {
         state.loaded = true;
       });
     }
+  }
+
+  /// 少数小吧无服务端「热门」分区（`tabType == 13`）时，保留置顶位置并按点赞/回复热度兜底排序。
+  List<TiebaThread> _rankThreadsByHeat(List<TiebaThread> threads) {
+    final top = <TiebaThread>[];
+    final normal = <TiebaThread>[];
+    for (final t in threads) {
+      if (t.isTop) {
+        top.add(t);
+      } else {
+        normal.add(t);
+      }
+    }
+    int heatOf(TiebaThread t) => t.agree.agreeNum * 3 + t.replyNum * 2;
+    normal.sort((a, b) {
+      final cmp = heatOf(b).compareTo(heatOf(a));
+      if (cmp != 0) return cmp;
+      return b.lastTimeInt.compareTo(a.lastTimeInt);
+    });
+    return [...top, ...normal];
   }
 
   void _mergeThreads(
@@ -370,7 +410,8 @@ class _ForumPageState extends State<ForumPage> {
 
   Future<void> _pickLatestSort() async {
     final settings = context.read<FrostedSettings>();
-    final current = settings.defaultSortType.clamp(0, 1);
+    final latestState = _stateOf(_latestKey);
+    final current = latestState.sortType == 1 ? 1 : 0;
     final picked = await showFrostedChoices<int>(
       context,
       title: '最新排序',
@@ -390,7 +431,9 @@ class _ForumPageState extends State<ForumPage> {
       ],
     );
     if (picked == null || !mounted || picked == current) return;
-    await settings.setDefaultSortType(picked);
+    if (settings.defaultSortType != 2) {
+      await settings.setDefaultSortType(picked);
+    }
     if (!mounted) return;
     _reloadSection(_latestKey, sortType: picked);
   }

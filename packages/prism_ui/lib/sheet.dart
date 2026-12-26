@@ -8,12 +8,14 @@ import 'package:prism_ui/l10n.dart';
 import 'package:prism_ui/color.dart';
 import 'package:prism_ui/context.dart';
 import 'package:prism_ui/inherited.dart';
+import 'package:prism_ui/m3_glass.dart';
 import 'package:prism_ui/motion.dart';
 import 'package:prism_ui/navigator.dart';
 import 'package:prism_ui/predictive_back.dart';
 import 'package:prism_ui/shape.dart';
 import 'package:prism_ui/surface.dart';
 import 'package:prism_ui/theme_data.dart';
+import 'package:prism_ui/ui_style.dart';
 import 'package:prism_ui/view_scope.dart';
 
 import 'form_sheet.dart';
@@ -309,7 +311,7 @@ Future<T?> showM3ModalBottomSheet<T>({
   return Navigator.of(context, rootNavigator: true).push<T>(
     _M3ModalBottomSheetRoute<T>(
       builder: builder,
-      barrierColor: context.colorScheme.m3Scrim,
+      barrierColor: m3ModalScrimOf(context),
       barrierDismissible: isDismissible,
       barrierLabel: UiLocalizations.of(context).close,
       showDragHandle: showDragHandle,
@@ -384,24 +386,50 @@ class _M3ModalBottomSheetRoute<T> extends PopupRoute<T>
               maxWidth: maxWidth,
               maxHeight: mq.size.height * 0.9,
             ),
-            child: Surface(
-              color: scheme.surfaceContainerLow,
-              shape: const RoundedRectangleBorder(
-                borderRadius: BorderRadius.vertical(
-                  top: Radius.circular(M3Corner.xl),
-                ),
-              ),
-              elevation: 3,
-              clipBehavior: Clip.antiAlias,
-              child: _M3SheetDragWrapper(
-                dismissible: barrierDismissible,
-                showDragHandle: showDragHandle,
-                child: SafeArea(
-                  top: false,
-                  child: Builder(builder: builder),
-                ),
-              ),
-            ),
+            child: context.isM3GlassOn
+                ? M3GlassSurface(
+                    tier: M3GlassTier.overlay,
+                    baseColor: scheme.brightness == Brightness.dark
+                        ? scheme.surfaceContainerLow
+                        : null,
+                    baseAlpha:
+                        scheme.brightness == Brightness.dark ? 0.78 : 0.76,
+                    baseSigma: 22.0,
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(M3Corner.xl),
+                    ),
+                    borderEdges: M3GlassBorderEdges.none,
+                    grouped: false,
+                    elevation: 3,
+                    enableSheen: false,
+                    animate: false,
+                    child: _M3SheetDragWrapper(
+                      dismissible: barrierDismissible,
+                      showDragHandle: showDragHandle,
+                      child: SafeArea(
+                        top: false,
+                        child: Builder(builder: builder),
+                      ),
+                    ),
+                  )
+                : Surface(
+                    color: scheme.surfaceContainerLow,
+                    shape: const RoundedRectangleBorder(
+                      borderRadius: BorderRadius.vertical(
+                        top: Radius.circular(M3Corner.xl),
+                      ),
+                    ),
+                    elevation: 3,
+                    clipBehavior: Clip.antiAlias,
+                    child: _M3SheetDragWrapper(
+                      dismissible: barrierDismissible,
+                      showDragHandle: showDragHandle,
+                      child: SafeArea(
+                        top: false,
+                        child: Builder(builder: builder),
+                      ),
+                    ),
+                  ),
           ),
         ),
       ),

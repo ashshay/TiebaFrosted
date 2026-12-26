@@ -7,11 +7,14 @@ import '../../core/html_text.dart';
 import '../../data/font_scale.dart';
 import '../../data/models.dart';
 import '../../data/settings.dart';
+import '../../data/store.dart';
 import '../font_tuning.dart';
+import '../routes.dart';
 import '../theme.dart';
 import 'author_remark.dart';
 import 'common.dart';
 import 'glyphs.dart';
+import 'origin_thread_card.dart';
 import 'press_scale.dart';
 import 'remote_image.dart';
 import 'rich_text.dart';
@@ -97,6 +100,9 @@ class ThreadCard extends StatelessWidget {
       :showBothUsernameAndNickname,
       :showSingleLineTitle,
       :hideMedia,
+      :hideIpAddress,
+      :dimReadThreads,
+      :feedImageSize,
       :forumFirstOnHeader,
     ) = context
         .select<
@@ -106,6 +112,9 @@ class ThreadCard extends StatelessWidget {
             bool showBothUsernameAndNickname,
             bool showSingleLineTitle,
             bool hideMedia,
+            bool hideIpAddress,
+            bool dimReadThreads,
+            FeedImageSize feedImageSize,
             bool forumFirstOnHeader,
           })
         >(
@@ -114,9 +123,14 @@ class ThreadCard extends StatelessWidget {
             showBothUsernameAndNickname: s.showBothUsernameAndNickname,
             showSingleLineTitle: s.showSingleLineTitle,
             hideMedia: s.hideMedia,
+            hideIpAddress: s.hideIpAddress,
+            dimReadThreads: s.dimReadThreads,
+            feedImageSize: s.feedImageSize,
             forumFirstOnHeader: s.cardHeaderForumFirst,
           ),
         );
+    final isRead = dimReadThreads && _isThreadReadOf(context, thread.effectiveId);
+    final titleColor = isRead ? scheme.onSurfaceVariant : scheme.onSurface;
     // 头部两种排法：默认「左上头像 + 昵称 + 时间，右上吧名胶囊」，开关打开后
     // 换成「左上吧名 + 时间，右上用户名胶囊」。两种排法里，左边那块永远进左边
     // 那个名字的页面，右上胶囊永远进胶囊里那个名字的页面。
@@ -138,7 +152,8 @@ class ThreadCard extends StatelessWidget {
         formatTiebaTime(thread.lastTimeInt)
       else if (thread.lastTimeStr.isNotEmpty)
         thread.lastTimeStr,
-      if (thread.author.ipAddress.isNotEmpty) thread.author.ipAddress,
+      if (!hideIpAddress && thread.author.ipAddress.isNotEmpty)
+        thread.author.ipAddress,
     ];
     final metaLine = joinMeta(metaParts);
     // 设过备注就按备注叫：卡片头、右上胶囊都跟着换，避免同一张卡出现两个名字。
@@ -277,6 +292,12 @@ class ThreadCard extends StatelessWidget {
                     child: FrostedTag(label: '精', color: context.warning),
                   ),
                 ],
+                if (thread.isShare) ...[
+                  const Padding(
+                    padding: EdgeInsets.only(top: 3, right: 6),
+                    child: FrostedTag(label: '转发'),
+                  ),
+                ],
                 Expanded(
                   child: Text(
                     title.isNotEmpty ? title : '（无标题）',
@@ -284,7 +305,7 @@ class ThreadCard extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: context
                         .tuneText(AppTextStyle.headline, FontCategory.title)
-                        .copyWith(color: scheme.onSurface),
+                        .copyWith(color: titleColor),
                   ),
                 ),
               ],
@@ -300,15 +321,40 @@ class ThreadCard extends StatelessWidget {
                     .copyWith(color: scheme.onSurfaceVariant),
               ),
             ],
-            if (!hideMedia && thread.video != null) ...[
+            if (thread.isShare && (thread.originThread?.hasAnyInfo ?? false)) ...[
               const SizedBox(height: 10),
-              // 16:9 的封面别跟着宽内容列一路放大，超过媒体上限就停。
+              OriginThreadCard(
+                origin: thread.originThread!,
+                hideMedia: hideMedia,
+                compact: true,
+                onTap: thread.originThread!.effectiveThreadId > 0
+                    ? () => openThread(
+                        context,
+                        threadId: thread.originThread!.effectiveThreadId,
+                        forumId: thread.originThread!.forumId,
+                        forumName: thread.originThread!.forumName,
+                        initialTitle: thread.originThread!.displayTitle,
+                      )
+                    : null,
+                onImageTap: onImageTap,
+              ),
+            ] else if (!hideMedia && thread.video != null) ...[
+              const SizedBox(height: 10),
+              // 16:9 的封面别跟着宽内容列一路放大，并跟随信息流预览图大小档位。
               ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: mediaMaxWidth),
+                constraints: BoxConstraints(
+                  maxWidth: switch (feedImageSize) {
+                    FeedImageSize.compact => mediaMaxWidth * 0.68,
+                    FeedImageSize.standard => mediaMaxWidth,
+                    FeedImageSize.large => mediaMaxWidth,
+                  },
+                ),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(context.corner(AppCorner.md)),
                   child: AspectRatio(
-                    aspectRatio: 16 / 9,
+                    aspectRatio: feedImageSize == FeedImageSize.large
+                        ? 16 / 10
+                        : 16 / 9,
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
@@ -344,6 +390,7 @@ class ThreadCard extends StatelessWidget {
               TiebaImageGrid(
                 images: thread.images,
                 maxDisplay: 3,
+                imageSize: feedImageSize,
                 onTap: onImageTap == null
                     ? null
                     : (idx) => onImageTap!(thread.images, idx),
@@ -387,6 +434,17 @@ class ThreadCard extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+bool _isThreadReadOf(BuildContext context, int threadId) {
+  if (threadId <= 0) return false;
+  try {
+    return context.select<FrostedStore, bool>(
+      (store) => store.isThreadRead(threadId),
+    );
+  } on ProviderNotFoundException {
+    return false;
   }
 }
 
