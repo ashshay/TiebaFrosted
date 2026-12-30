@@ -41,6 +41,7 @@ Future<FrostedSettings> _pumpFullApp(
 }) async {
   SharedPreferences.setMockInitialValues({
     'v2_welcome_shown': true,
+    'community_group_prompt_seen': true,
     'font_scale': textScale,
     ...initialPrefs,
   });

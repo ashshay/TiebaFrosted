@@ -212,10 +212,53 @@ class FrostedUpdater extends ChangeNotifier {
   static const _checkedAtKey = 'update_checked_at';
   static const _notifiedKey = 'update_notified_version';
 
+  /// 没有平台插件时的回退版本，与 `pubspec.yaml` 的 `version:` 保持一致。
+  static const fallbackDisplayVersion = '2.1.0';
+  static const fallbackBuildNumber = '2046';
+  static String _displayVersion = fallbackDisplayVersion;
+  static String _buildNumber = fallbackBuildNumber;
+  static bool _installedVersionLoaded = false;
+
+  /// 当前安装包的版本号。`main()` 在启动前调用 [loadInstalledVersion] 填充；
+  /// 未成功读取时退回与 pubspec 对齐的内置值。
+  static String get displayVersion => _displayVersion;
+
+  /// 当前安装包的构建号。
+  static String get buildNumber => _buildNumber;
+
+  /// 是否已成功从平台读取安装包版本。
+  static bool get installedVersionLoaded => _installedVersionLoaded;
+
+  /// 统一版本展示：`2.0.4（build 2045）`。
+  static String get versionLabel => '$_displayVersion（build $_buildNumber）';
+
+  /// 读取真实安装包版本。重装后 versionName / buildNumber 可能和源码默认值
+  /// 不同（例如发布时用 `--build-number` 覆盖），因此显示必须以此为准。
+  static Future<void> loadInstalledVersion() async {
+    if (_installedVersionLoaded) return;
+    try {
+      final info = await PackageInfo.fromPlatform();
+      final version = info.version.trim();
+      final build = info.buildNumber.trim();
+      if (version.isNotEmpty) _displayVersion = version;
+      if (build.isNotEmpty) _buildNumber = build;
+      _installedVersionLoaded = true;
+    } on Object {
+      // 单元测试或非平台环境下保留与 pubspec 对齐的回退值。
+    }
+  }
+
+  @visibleForTesting
+  static void resetInstalledVersionForTest() {
+    _displayVersion = fallbackDisplayVersion;
+    _buildNumber = fallbackBuildNumber;
+    _installedVersionLoaded = false;
+  }
+
   final SharedPreferences _prefs;
 
-  String currentVersion = '';
-  String currentBuild = '';
+  String currentVersion = _displayVersion;
+  String currentBuild = _buildNumber;
   UpdateInfo? latest;
   bool checking = false;
   String? error;
@@ -227,20 +270,20 @@ class FrostedUpdater extends ChangeNotifier {
       latest != null && _prefs.getString(_notifiedKey) != latest!.version;
 
   Future<void> loadCurrentVersion() async {
-    try {
-      final info = await PackageInfo.fromPlatform();
-      currentVersion = info.version;
-      currentBuild = info.buildNumber;
+    final prevVersion = currentVersion;
+    final prevBuild = currentBuild;
+    await loadInstalledVersion();
+    currentVersion = _displayVersion;
+    currentBuild = _buildNumber;
+    if (currentVersion != prevVersion || currentBuild != prevBuild) {
       notifyListeners();
-    } on Object {
-      currentVersion = '';
     }
   }
 
   /// 检查更新。[force] 为 true 时忽略节流（手动点「检查更新」）。
   Future<void> check({bool force = false}) async {
     if (checking) return;
-    if (currentVersion.isEmpty) await loadCurrentVersion();
+    if (!_installedVersionLoaded) await loadCurrentVersion();
     if (!force && !_due()) return;
 
     checking = true;

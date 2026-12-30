@@ -25,7 +25,9 @@ String renderThreadMarkdown({
   if (forum.isNotEmpty) buf.writeln('- **贴吧**：$forum吧');
   buf.writeln('- **作者**：$author');
   buf.writeln('- **链接**：$url');
-  if (thread.replyNum > 0) buf.writeln('- **回复**：${thread.replyNum}');
+  if (thread.displayReplyNum > 0) {
+    buf.writeln('- **回复**：${thread.displayReplyNum}');
+  }
   if (exportedAt != null) {
     buf.writeln('- **导出时间**：${exportedAt.toIso8601String()}');
   }

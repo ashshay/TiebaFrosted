@@ -79,7 +79,8 @@ class OriginThreadCard extends StatelessWidget {
           origin.author.nameShow.isNotEmpty ||
           origin.author.name.isNotEmpty)
         authorName,
-      if (origin.replyNum > 0) '${formatCount(origin.replyNum)} 回复',
+      if (origin.displayReplyNum > 0)
+        '${formatCount(origin.displayReplyNum)} 回复',
     ]);
 
     return FrostedTapSurface(

@@ -535,6 +535,7 @@ class _ForumPageState extends State<ForumPage> {
     final picked = await showFrostedChoices<String>(
       context,
       title: '$forumName吧',
+      showActionIcons: true,
       choices: [
         if (store.isLoggedIn)
           FrostedChoice(
@@ -629,29 +630,30 @@ class _ForumPageState extends State<ForumPage> {
     final hideCompose = context.select<FrostedSettings, bool>(
       (s) => s.hideReplyComposer,
     );
+    final composeFab = !hideCompose
+        ? FrostedGlassFab(
+            extended: _fabExtended,
+            tooltip: '发新帖',
+            icon: const GlyphIcon(FrostedGlyphs.edit, size: 22),
+            label: const Text('发帖'),
+            onPressed: () async {
+              if (!await ensureLoggedIn(context, reason: '登录后即可发帖')) {
+                return;
+              }
+              if (!context.mounted || _forum.id <= 0) return;
+              final ok = await openComposeThread(
+                context,
+                forumId: _forum.id,
+                forumName: _forum.name,
+                tbs: _tbs,
+              );
+              if (ok == true && mounted) unawaited(_refreshCurrent());
+            },
+          )
+        : null;
     return PrismScaffold(
       bar: const ZeroAppBar(),
-      floatingActionButton: isM3 && !hideCompose
-          ? FloatingActionButton.extended(
-              extended: _fabExtended,
-              tooltip: '发新帖',
-              icon: const GlyphIcon(FrostedGlyphs.edit, size: 22),
-              label: const Text('发帖'),
-              onPressed: () async {
-                if (!await ensureLoggedIn(context, reason: '登录后即可发帖')) {
-                  return;
-                }
-                if (!context.mounted || _forum.id <= 0) return;
-                final ok = await openComposeThread(
-                  context,
-                  forumId: _forum.id,
-                  forumName: _forum.name,
-                  tbs: _tbs,
-                );
-                if (ok == true && mounted) unawaited(_refreshCurrent());
-              },
-            )
-          : null,
+      floatingActionButton: isM3 ? composeFab : null,
       body: isM3
           ? _buildScrollBody(context)
           : Stack(
@@ -660,10 +662,20 @@ class _ForumPageState extends State<ForumPage> {
                 _buildScrollBody(context),
                 Positioned(
                   right: 16,
-                  bottom: MediaQuery.paddingOf(context).bottom + 24,
-                  child: _ForumRefreshButton(
-                    refreshing: _refreshing || (state?.loading ?? false),
-                    onPressed: _refreshCurrent,
+                  bottom: MediaQuery.paddingOf(context).bottom + 20,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      _ForumRefreshButton(
+                        refreshing: _refreshing || (state?.loading ?? false),
+                        onPressed: _refreshCurrent,
+                      ),
+                      if (composeFab != null) ...[
+                        const SizedBox(height: 12),
+                        composeFab,
+                      ],
+                    ],
                   ),
                 ),
               ],
@@ -1026,14 +1038,19 @@ class _ForumPageState extends State<ForumPage> {
       ];
     }
     final loadingMore = state?.loadingMore ?? false;
+    final side = statusSideOf(context);
     return [
       SliverPadding(
         padding: EdgeInsets.fromLTRB(
-          14,
+          side,
           10,
-          14,
-          // 给右下角悬浮刷新留出位置，别让它压住最后一张卡片的操作栏。
-          MediaQuery.paddingOf(context).bottom + 24 + _ForumRefreshButton.size,
+          side,
+          // 给右下角悬浮刷新与发帖 FAB 留出位置，别压住最后一张卡片的操作栏。
+          MediaQuery.paddingOf(context).bottom +
+              24 +
+              _ForumRefreshButton.size +
+              FrostedGlassFab.height +
+              12,
         ),
         sliver: SliverList.separated(
           itemCount: threads.length + (loadingMore ? 1 : 0),

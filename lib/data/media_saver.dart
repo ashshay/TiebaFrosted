@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../core/image_url.dart' show detectImageExtension;
 import '../core/platform.dart';
 import 'image_cache.dart';
 import 'native_channels.dart';
@@ -44,7 +45,8 @@ class MediaSaver {
       bytes = Uint8List.fromList(resp.data ?? const []);
     }
     if (bytes.isEmpty) throw StateError('下载图片为空');
-    final ext = _guessExt(normalized, defaultExt: 'jpg');
+    final ext =
+        detectImageExtension(bytes) ?? _guessExt(normalized, defaultExt: 'jpg');
     final name = 'tiebafrosted_${DateTime.now().millisecondsSinceEpoch}.$ext';
     return (bytes: bytes, name: name);
   }

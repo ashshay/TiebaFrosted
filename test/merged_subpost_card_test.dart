@@ -325,8 +325,9 @@ void main() {
         ),
       );
       final reply = tester.getRect(find.byKey(const ValueKey('sub-9001')));
-      expect(parentCard.left, closeTo(14, 0.5), reason: '$size');
-      expect(parentCard.right, closeTo(size.width - 14, 0.5), reason: '$size');
+      final side = FrostedSettings.defaultStatusSidePadding;
+      expect(parentCard.left, closeTo(side, 0.5), reason: '$size');
+      expect(parentCard.right, closeTo(size.width - side, 0.5), reason: '$size');
       // 二级回复仅由内层面板统一留出 10dp 内边距，没有额外的固定左缩进。
       expect(reply.left, closeTo(parentCard.left + 10, 0.5), reason: '$size');
       expect(reply.right, closeTo(parentCard.right - 10, 0.5), reason: '$size');

@@ -85,7 +85,7 @@ class ReplySheet extends StatefulWidget {
 }
 
 class _ReplySheetState extends State<ReplySheet>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, KeyboardHeightCapture<ReplySheet> {
   final TextEditingController _content = TextEditingController();
   final FocusNode _contentFocus = FocusNode();
   final List<File> _images = [];
@@ -524,10 +524,11 @@ class _ReplySheetState extends State<ReplySheet>
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        // 表情面板高度根据当前半屏高度自适应，横屏或小屏时确保输入框始终留有充足余量。
-        final emojiHeight = (constraints.maxHeight * 0.44)
+        // 表情面板与最近一次真实键盘等高；无记录时按半屏高度自适应且不超过 220dp。
+        final fallbackEmoji = (constraints.maxHeight * 0.44)
             .clamp(math.min(120.0, constraints.maxHeight * 0.44), 220.0)
             .toDouble();
+        final emojiHeight = emojiPanelHeight(fallbackEmoji, bottom);
 
         return Column(
           children: [
@@ -657,6 +658,37 @@ class _ReplySheetState extends State<ReplySheet>
                   ),
                 ),
               ),
+            // 带图时图片区固定 88dp 置顶，正文输入区在下。
+            AnimatedSize(
+              duration: disabled
+                  ? Duration.zero
+                  : const Duration(milliseconds: 240),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: _images.isEmpty
+                  ? const SizedBox(width: double.infinity)
+                  : SizedBox(
+                      height: 88,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
+                        itemCount: _images.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 8),
+                        itemBuilder: (context, idx) => _ReplyImageThumb(
+                          key: ValueKey(_images[idx].path),
+                          file: _images[idx],
+                          disabled: disabled,
+                          canMoveLeft: !_submitting && idx > 0,
+                          canMoveRight: !_submitting && idx < _images.length - 1,
+                          onMoveLeft: () => _moveImage(idx, -1),
+                          onMoveRight: () => _moveImage(idx, 1),
+                          onRemove: _submitting
+                              ? null
+                              : () => setState(() => _images.removeAt(idx)),
+                        ),
+                      ),
+                    ),
+            ),
             Expanded(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -701,36 +733,6 @@ class _ReplySheetState extends State<ReplySheet>
                 ),
               ),
             ),
-            AnimatedSize(
-              duration: disabled
-                  ? Duration.zero
-                  : const Duration(milliseconds: 240),
-              curve: Curves.easeOutCubic,
-              alignment: Alignment.topCenter,
-              child: _images.isEmpty
-                  ? const SizedBox(width: double.infinity)
-                  : SizedBox(
-                      height: 82,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.fromLTRB(14, 10, 14, 2),
-                        itemCount: _images.length,
-                        separatorBuilder: (_, _) => const SizedBox(width: 8),
-                        itemBuilder: (context, idx) => _ReplyImageThumb(
-                          key: ValueKey(_images[idx].path),
-                          file: _images[idx],
-                          disabled: disabled,
-                          canMoveLeft: !_submitting && idx > 0,
-                          canMoveRight: !_submitting && idx < _images.length - 1,
-                          onMoveLeft: () => _moveImage(idx, -1),
-                          onMoveRight: () => _moveImage(idx, 1),
-                          onRemove: _submitting
-                              ? null
-                              : () => setState(() => _images.removeAt(idx)),
-                        ),
-                      ),
-                    ),
-            ),
             const SizedBox(height: 8),
             DecoratedBox(
               decoration: BoxDecoration(
@@ -762,7 +764,9 @@ class _ReplySheetState extends State<ReplySheet>
                         child: Padding(
                           padding: const EdgeInsets.all(8),
                           child: GlyphIcon(
-                            FrostedGlyphs.emoji,
+                            _showEmojis
+                                ? FrostedGlyphs.keyboard
+                                : FrostedGlyphs.emoji,
                             size: 22,
                             color: _showEmojis
                                 ? scheme.primary

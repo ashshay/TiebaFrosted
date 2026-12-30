@@ -158,12 +158,9 @@ class ThreadCard extends StatelessWidget {
         thread.author.ipAddress,
     ];
     final metaLine = joinMeta(metaParts);
-    // 设过备注就按备注叫：卡片头、右上胶囊都跟着换，避免同一张卡出现两个名字。
-    final authorName = remarkNameOf(
-      context,
-      thread.author.id,
-      thread.author.displayName,
-    );
+    // 始终保留原昵称，备注通过独立徽标紧随其后展示，避免覆盖导致认不出原用户。
+    final authorName = thread.author.displayName;
+    final authorRemark = remarkOf(context, thread.author.id);
 
     return Semantics(
       button: true,
@@ -203,6 +200,7 @@ class ThreadCard extends StatelessWidget {
                         Row(
                           children: [
                             Flexible(
+                              flex: 2,
                               child: Text(
                                 forumFirst
                                     ? '${thread.forumName}吧'
@@ -220,10 +218,11 @@ class ThreadCard extends StatelessWidget {
                                     .copyWith(color: scheme.onSurface),
                               ),
                             ),
-                            if (!forumFirst &&
-                                authorName != thread.author.displayName) ...[
-                              const SizedBox(width: 4),
-                              AuthorRemarkMark(color: scheme.onSurfaceVariant),
+                            if (!forumFirst && authorRemark.isNotEmpty) ...[
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: AuthorRemarkBadge(remark: authorRemark),
+                              ),
                             ],
                             if (!forumFirst && thread.author.levelId > 0) ...[
                               const SizedBox(width: 6),
@@ -251,6 +250,7 @@ class ThreadCard extends StatelessWidget {
                     onPressed: onAuthorTap,
                     avatarUrl: thread.author.portrait,
                     label: authorName,
+                    remark: authorRemark,
                     serviceTag: thread.author.levelId > 0
                         ? 'Lv.${thread.author.levelId}'
                         : null,
@@ -394,8 +394,8 @@ class ThreadCard extends StatelessWidget {
                 _ActionPill(
                   tooltip: '查看评论',
                   glyph: FrostedGlyphs.comment,
-                  label: thread.replyNum > 0
-                      ? formatCount(thread.replyNum)
+                  label: thread.displayReplyNum > 0
+                      ? formatCount(thread.displayReplyNum)
                       : '回复',
                   onTap: onCommentTap ?? onTap,
                 ),
@@ -480,6 +480,7 @@ class _HeaderCapsule extends StatelessWidget {
     this.onPressed,
     this.avatarUrl,
     this.detail,
+    this.remark = '',
     this.serviceTag,
     this.emphasized = false,
   });
@@ -492,6 +493,9 @@ class _HeaderCapsule extends StatelessWidget {
 
   /// 名字后面的浅色补充，例如「同时显示用户名与昵称」打开时的 `@用户名`。
   final String? detail;
+
+  /// 本地备注：保留原名，以紧凑备注胶囊紧随其后。
+  final String remark;
 
   /// 名字后面的一颗小徽章，例如 `Lv.6`。
   final String? serviceTag;
@@ -507,8 +511,9 @@ class _HeaderCapsule extends StatelessWidget {
         ? null
         : Avatar(url: avatarUrl!, size: 18);
     final detailText = detail;
+    final hasRemark = remark.trim().isNotEmpty;
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 190),
+      constraints: BoxConstraints(maxWidth: hasRemark ? 230 : 190),
       child: FrostedTapSurface(
         onPressed: onPressed,
         pill: true,
@@ -522,6 +527,7 @@ class _HeaderCapsule extends StatelessWidget {
             children: [
               if (leading != null) ...[leading, const SizedBox(width: 6)],
               Flexible(
+                flex: 2,
                 child: Text.rich(
                   TextSpan(
                     children: [
@@ -542,6 +548,12 @@ class _HeaderCapsule extends StatelessWidget {
                       .copyWith(color: color, fontWeight: FontWeight.w600),
                 ),
               ),
+              if (hasRemark) ...[
+                const SizedBox(width: 4),
+                Flexible(
+                  child: AuthorRemarkBadge(remark: remark, compact: true),
+                ),
+              ],
               if (serviceTag != null) ...[
                 const SizedBox(width: 5),
                 FrostedTag(label: serviceTag!),

@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
@@ -20,22 +19,20 @@ class AboutPage extends StatefulWidget {
 }
 
 class _AboutPageState extends State<AboutPage> {
-  String _version = '0.1.0';
+  String _version = FrostedUpdater.versionLabel;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_loadVersion());
+    if (!FrostedUpdater.installedVersionLoaded) {
+      unawaited(_loadVersion());
+    }
   }
 
   Future<void> _loadVersion() async {
-    try {
-      final info = await PackageInfo.fromPlatform();
-      if (mounted) {
-        setState(() => _version = '${info.version} (${info.buildNumber})');
-      }
-    } on Object {
-      // 测试环境保留默认版本
+    await FrostedUpdater.loadInstalledVersion();
+    if (mounted) {
+      setState(() => _version = FrostedUpdater.versionLabel);
     }
   }
 

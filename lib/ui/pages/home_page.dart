@@ -241,16 +241,7 @@ class _HomePageState extends State<HomePage> {
                 icon: const GlyphIcon(FrostedGlyphs.search, size: 20),
               ),
             ),
-          // M3 模式下主壳底栏右上方已放置「一键签到」FAB，顶栏不再重复放置。
-          if (isLoggedIn && !isM3)
-            PressScale(
-              scale: 0.92,
-              child: IconButton(
-                onPressed: () => runOneClickOkSign(context),
-                tooltip: '一键签到',
-                icon: const GlyphIcon(FrostedGlyphs.calendarCheck, size: 20),
-              ),
-            ),
+          // 首页底栏右上方已统一放置「一键签到」FAB（Prism 液态玻璃 / M3 标准 FAB），顶栏不再重复放置。
           if (isM3)
             IconButton(
               onPressed: () => openSettings(context),
@@ -403,6 +394,7 @@ class _HomePageState extends State<HomePage> {
       final picked = await showFrostedChoices<String>(
         context,
         title: '${f.forumName}吧',
+        showActionIcons: true,
         choices: [
           FrostedChoice(
             value: 'pin',

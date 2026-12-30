@@ -48,7 +48,11 @@ Future<FrostedSettings> _pumpApp(
   Map<String, Object> initialPrefs = const {},
 }) async {
   TabSnapshotCache.instance.configureForTesting(() async => null);
-  SharedPreferences.setMockInitialValues({'v2_welcome_shown': true, ...initialPrefs});
+  SharedPreferences.setMockInitialValues({
+    'v2_welcome_shown': true,
+    'community_group_prompt_seen': true,
+    ...initialPrefs,
+  });
   final prefs = await SharedPreferences.getInstance();
   final settings = FrostedSettings(prefs);
   final db = LocalDb.inMemory();

@@ -35,7 +35,11 @@ Future<FrostedSettings> bootFrostedApp(
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
-  SharedPreferences.setMockInitialValues({'v2_welcome_shown': true, ...prefs});
+  SharedPreferences.setMockInitialValues({
+    'v2_welcome_shown': true,
+    'community_group_prompt_seen': true,
+    ...prefs,
+  });
   final sp = await SharedPreferences.getInstance();
   final settings = FrostedSettings(sp);
   for (var i = 0; i < launches; i++) {

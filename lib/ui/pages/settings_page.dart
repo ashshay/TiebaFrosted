@@ -245,6 +245,13 @@ class _SettingsPageState extends State<SettingsPage> {
               onPressed: () => openAbout(context),
             ),
             FrostedListRow(
+              leading: const GlyphIcon(ActionGlyphs.people, size: 20),
+              title: const Text('软件交流群'),
+              subtitle: const Text('AAAsoft深入交流 · QQ 群号 1015923440'),
+              trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+              onPressed: () => openCommunityGroup(context),
+            ),
+            FrostedListRow(
               leading: const GlyphIcon(SettingsGlyphs.support, size: 20),
               title: const Text('捐赠与支持'),
               subtitle: const Text('赞赏码 · 自愿赠予，感谢支持'),
@@ -504,8 +511,7 @@ String _noticeSummary(NoticeCenter center, FrostedSettings settings) {
 String _updateSummary(FrostedUpdater updater) {
   if (updater.checking) return '正在检查更新…';
   if (updater.hasUpdate) return '发现新版本 v${updater.latest!.version} · 下载管理';
-  if (updater.currentVersion.isEmpty) return '检查更新 · 下载管理 · GitHub 发布页';
-  return '当前版本 v${updater.currentVersion} · 检查更新与下载管理';
+  return '当前版本 ${FrostedUpdater.versionLabel} · 检查更新与下载管理';
 }
 
 String _backgroundSummary(FrostedSettings settings) {

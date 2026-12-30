@@ -826,10 +826,11 @@ class _FeedPageState extends State<FeedPage> with WidgetsBindingObserver {
         ),
       );
     }
+    final side = statusSideOf(context);
     return ListView.separated(
       controller: _recScroll,
       scrollCacheExtent: const ScrollCacheExtent.pixels(600),
-      padding: EdgeInsets.fromLTRB(14, top + 8, 14, bottom),
+      padding: EdgeInsets.fromLTRB(side, top + 8, side, bottom),
       itemCount: _recThreads.length + (_recLoadingMore ? 1 : 0),
       separatorBuilder: (_, _) => const SizedBox(height: 10),
       itemBuilder: (context, idx) {
@@ -943,10 +944,11 @@ class _FeedPageState extends State<FeedPage> with WidgetsBindingObserver {
         ),
       );
     }
+    final side = statusSideOf(context);
     return ListView.separated(
       controller: _concernScroll,
       scrollCacheExtent: const ScrollCacheExtent.pixels(600),
-      padding: EdgeInsets.fromLTRB(14, top + 8, 14, bottom),
+      padding: EdgeInsets.fromLTRB(side, top + 8, side, bottom),
       itemCount: _concernThreads.length + (_concernLoadingMore ? 1 : 0),
       separatorBuilder: (_, _) => const SizedBox(height: 10),
       itemBuilder: (context, idx) {

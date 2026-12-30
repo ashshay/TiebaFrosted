@@ -337,6 +337,21 @@ class NoticeCenter extends ChangeNotifier {
     return true;
   }
 
+  /// 当前分栏刷新成功且位于前台时，清除该类未读（全部清零时一并撤掉系统通知）。
+  bool markKindSeen(NoticeKind kind) {
+    final unread = [
+      for (final item in _items)
+        if (item.kind == kind && isUnread(item.id)) item.id,
+    ];
+    if (unread.isEmpty) return false;
+    _seen.addAll(unread);
+    _rememberSeen(unread);
+    _persist();
+    if (unreadCount == 0) onClearSystemNotices?.call();
+    notifyListeners();
+    return true;
+  }
+
   void markAllSeen() {
     final unread = [
       for (final item in _items)

@@ -25,10 +25,14 @@ class SettingsFontPage extends StatelessWidget {
     final scheme = context.colorScheme;
     final scalePercent = (settings.fontScale * 100).round();
     final lineHeightPercent = (settings.lineHeightScale * 100).round();
+    final sidePadding = settings.statusSidePadding.round();
     final untouched =
         isDefaultFontTuning(settings.fontTuning) &&
         (settings.fontScale - 1).abs() < 0.001 &&
-        (settings.lineHeightScale - 1).abs() < 0.001;
+        (settings.lineHeightScale - 1).abs() < 0.001 &&
+        (settings.statusSidePadding - FrostedSettings.defaultStatusSidePadding)
+                .abs() <
+            0.001;
 
     return FrostedPage(
       title: '字体与字号',
@@ -40,6 +44,9 @@ class SettingsFontPage extends StatelessWidget {
               settings.resetFontTuning();
               settings.setFontScale(1);
               settings.setLineHeightScale(1);
+              settings.setStatusSidePadding(
+                FrostedSettings.defaultStatusSidePadding,
+              );
             },
             child: const Text('全部重置'),
           ),
@@ -190,6 +197,76 @@ class SettingsFontPage extends StatelessWidget {
               '分类字号与全局缩放相乘生效，分类行距与全局阅读行距相乘生效；字重选「默认」时沿用各处原有设计。',
               style: AppTextStyle.caption1.of(context).copyWith(
                 color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          const FrostedSectionTitle('正文左右边距'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: FrostedCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Text('左右留白', style: AppTextStyle.subheadline.of(context)),
+                      const Spacer(),
+                      if (sidePadding !=
+                          FrostedSettings.defaultStatusSidePadding.round()) ...[
+                        FrostedTapSurface(
+                          onPressed: () {
+                            Haptics.selectionClick();
+                            settings.setStatusSidePadding(
+                              FrostedSettings.defaultStatusSidePadding,
+                            );
+                          },
+                          pill: true,
+                          fill: scheme.primary.withValues(alpha: 0.12),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            child: Text(
+                              '重置 16dp',
+                              style: AppTextStyle.caption2.of(context).copyWith(
+                                color: scheme.primary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      Text(
+                        '${sidePadding}dp',
+                        style: AppTextStyle.footnote.of(context).copyWith(
+                          color: scheme.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Slider(
+                    key: const ValueKey('status-side-padding-slider'),
+                    value: settings.statusSidePadding.clamp(
+                      FrostedSettings.minStatusSidePadding,
+                      FrostedSettings.maxStatusSidePadding,
+                    ),
+                    min: FrostedSettings.minStatusSidePadding,
+                    max: FrostedSettings.maxStatusSidePadding,
+                    divisions: 32,
+                    label: '${sidePadding}dp',
+                    onChanged: settings.setStatusSidePadding,
+                  ),
+                  Text(
+                    '统一调节信息流与帖子详情正文 / 楼层 / 楼中楼左右留白（0–32dp）。',
+                    style: AppTextStyle.caption1.of(context).copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),

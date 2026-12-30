@@ -12,8 +12,10 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
-    TiebaWebSession().register(with: engineBridge.applicationRegistrar.messenger())
-    TiebaNativeHttp().register(with: engineBridge.applicationRegistrar.messenger())
-    TiebaScreenAwake().register(with: engineBridge.applicationRegistrar.messenger())
+    let messenger = engineBridge.applicationRegistrar.messenger()
+    TiebaWebSession().register(with: messenger)
+    TiebaNativeHttp().register(with: messenger)
+    TiebaScreenAwake().register(with: messenger)
+    TiebaMediaSaver().register(with: messenger)
   }
 }

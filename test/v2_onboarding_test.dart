@@ -35,7 +35,10 @@ Future<FrostedSettings> _pumpOnboarding(
   Map<String, Object> initialPrefs = const {},
   bool loggedIn = false,
 }) async {
-  SharedPreferences.setMockInitialValues(initialPrefs);
+  SharedPreferences.setMockInitialValues({
+    'community_group_prompt_seen': true,
+    ...initialPrefs,
+  });
   final prefs = await SharedPreferences.getInstance();
   final settings = FrostedSettings(prefs);
   final db = LocalDb.inMemory();

@@ -277,7 +277,15 @@ void main() {
       );
       final barRect = tester.getRect(find.byType(M3FloatingNavigationBar));
       final fabRect = tester.getRect(find.byType(FloatingActionButton));
-      expect(barRect.height, closeTo(m3FloatingBarHeight, 0.5));
+      expect(
+        barRect.height,
+        closeTo(
+          NavigationDock.heightOf(
+            tester.element(find.byType(M3FloatingNavigationBar)),
+          ),
+          0.5,
+        ),
+      );
       expect(barRect.width, closeTo(dockBarWidthFor(412, 3), 0.5));
       expect(barRect.center.dx, closeTo(206.0, 0.5));
       expect(barRect.top - fabRect.bottom, closeTo(16.0, 0.5));
@@ -308,9 +316,81 @@ void main() {
       );
       final narrowBar = tester.getRect(find.byType(M3FloatingNavigationBar));
       final narrowFab = tester.getRect(find.byType(FloatingActionButton));
+      expect(
+        narrowBar.height,
+        closeTo(
+          NavigationDock.heightOf(
+            tester.element(find.byType(M3FloatingNavigationBar)),
+          ),
+          0.5,
+        ),
+      );
       expect(narrowBar.width, closeTo(dockBarWidthFor(360, 3), 0.5));
       expect(narrowBar.center.dx, closeTo(180.0, 0.5));
       expect(narrowBar.top - narrowFab.bottom, closeTo(16.0, 0.5));
+    });
+
+    testWidgets('M3 两种底栏的高度、内容避让与 FAB 抬升随字号匹配 NavigationDock.heightOf', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      for (final layout in M3DockLayout.values) {
+        for (final scale in const [1.0, 1.25]) {
+          await tester.pumpWidget(
+            _wrapM3Glass(
+              AdaptiveShellScaffold(
+                body: const SizedBox.expand(),
+                destinations: const [
+                  NavigationDockDestination(glyph: Glyphs.search, label: '首页'),
+                  NavigationDockDestination(glyph: Glyphs.tune, label: '发现'),
+                  NavigationDockDestination(glyph: Glyphs.edit, label: '我的'),
+                ],
+                selectedIndex: 0,
+                onSelected: (_) {},
+                floatingActionButton: FloatingActionButton(
+                  onPressed: () {},
+                  icon: const GlyphIcon(Glyphs.add),
+                ),
+              ),
+              m3Glass: M3GlassConfig.subtle,
+              m3DockLayout: layout,
+              textScale: scale,
+              size: const Size(412, 915),
+            ),
+          );
+          final bar = layout == M3DockLayout.fixed
+              ? find.byType(NavigationBar)
+              : find.byType(M3FloatingNavigationBar);
+          final element = tester.element(bar);
+          final barRect = tester.getRect(bar);
+          final expectedHeight = NavigationDock.heightOf(element);
+          expect(
+            expectedHeight,
+            closeTo(62 + (scale - 1) * 10, 0.001),
+          );
+          if (scale > 1) {
+            expect(expectedHeight, greaterThan(62));
+          }
+          expect(barRect.height, closeTo(expectedHeight, 0.5));
+          expect(
+            barRect.top - tester.getRect(find.byType(FloatingActionButton)).bottom,
+            closeTo(16.0, 0.5),
+          );
+          final dockStyle = layout == M3DockLayout.fixed
+              ? NavigationDockStyle.fixed
+              : NavigationDockStyle.floating;
+          expect(
+            m3NavigationInsetOf(element, layout: layout),
+            closeTo(
+              NavigationDock.insetOf(element, style: dockStyle),
+              0.5,
+            ),
+          );
+        }
+      }
     });
 
     testWidgets('M3 顶部圆角 BottomSheet 无边框异常并渲染毛玻璃', (tester) async {

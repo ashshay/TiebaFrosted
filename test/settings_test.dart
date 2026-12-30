@@ -37,6 +37,7 @@ void main() {
     addTearDown(tester.view.reset);
     SharedPreferences.setMockInitialValues({
       'v2_welcome_shown': true,
+      'community_group_prompt_seen': true,
       ...initialPrefs,
     });
     final prefs = await SharedPreferences.getInstance();
@@ -472,7 +473,7 @@ void main() {
     );
   });
 
-  testWidgets('一级设置：账号卡 + 四组十四个入口，重复项清零', (tester) async {
+  testWidgets('一级设置：账号卡 + 四组十五个入口，重复项清零', (tester) async {
     await bootApp(tester);
     openSettings(tester.element(find.text('首页')));
     await tester.pumpAndSettle();
@@ -492,7 +493,7 @@ void main() {
         of: find.byType(SettingsPage, skipOffstage: false),
         matching: find.byType(FrostedListRow, skipOffstage: false),
       ),
-      findsNWidgets(14),
+      findsNWidgets(15),
     );
     for (final entry in [
       '主题与外观',
@@ -508,6 +509,7 @@ void main() {
       '数据、缓存与网络',
       '应用更新',
       '关于 TiebaFrosted',
+      '软件交流群',
       '捐赠与支持',
     ]) {
       expect(inSettings(entry), findsOneWidget, reason: entry);

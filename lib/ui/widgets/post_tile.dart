@@ -190,11 +190,8 @@ class PostTile extends StatelessWidget {
     required double spacing,
   }) {
     final scheme = context.colorScheme;
-    final authorName = remarkNameOf(
-      context,
-      post.author.id,
-      post.author.displayName,
-    );
+    final authorName = post.author.displayName;
+    final authorRemark = remarkOf(context, post.author.id);
     // 昵称占标题行，用户名以 @ 形式排在第二行最前；融合样式共用这一份。
     final meta = floorMetaLine(
       userName: showUsername ? post.author.atUserName : '',
@@ -202,9 +199,30 @@ class PostTile extends StatelessWidget {
       time: post.time,
       ipAddress: hideIpAddress ? '' : post.author.ipAddress,
     );
+    final isDark = scheme.brightness == Brightness.dark;
+    final baseFill = context.surfaceLevel.next.colorOf(
+      scheme,
+      m3: context.isM3,
+    );
+    // 卡片模式下主楼（1 楼镇楼）用轻度主色染色底 + 细描边与回复楼区分开，
+    // 避免与下面的 2 楼及以后回复卡混作一片。
+    final cardFill = _isMainPost
+        ? Color.alphaBlend(
+            scheme.primary.withValues(alpha: isDark ? 0.08 : 0.04),
+            baseFill,
+          )
+        : null;
+    final cardSide = _isMainPost
+        ? BorderSide(
+            color: scheme.primary.withValues(alpha: isDark ? 0.28 : 0.22),
+            width: 0.8,
+          )
+        : null;
     return FrostedCard(
       // 单楼留白比默认的 14 再收 2dp，并跟随设置里的松紧缩放。
       padding: floorCardPaddingFor(spacing),
+      fill: cardFill,
+      side: cardSide,
       onLongPress: onMoreTap == null
           ? null
           : () {
@@ -230,6 +248,7 @@ class PostTile extends StatelessWidget {
                       Row(
                         children: [
                           Flexible(
+                            flex: 2,
                             child: Text(
                               authorName,
                               maxLines: 1,
@@ -245,9 +264,11 @@ class PostTile extends StatelessWidget {
                                   .copyWith(color: scheme.onSurface),
                             ),
                           ),
-                          if (authorName != post.author.displayName) ...[
-                            const SizedBox(width: 4),
-                            AuthorRemarkMark(color: scheme.onSurfaceVariant),
+                          if (authorRemark.isNotEmpty) ...[
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: AuthorRemarkBadge(remark: authorRemark),
+                            ),
                           ],
                           if (_isLz) ...[
                             const SizedBox(width: 6),
@@ -330,6 +351,15 @@ class PostTile extends StatelessWidget {
             ),
           ],
           SizedBox(height: floorBodyGap * spacing),
+          if (_isMainPost) ...[
+            Container(
+              height: 0.5,
+              color: scheme.outlineVariant.withValues(
+                alpha: isDark ? 0.45 : 0.6,
+              ),
+            ),
+            SizedBox(height: floorBodyGap * spacing * 0.75),
+          ],
           Row(
             children: [
               _buildCardAgree(context, scheme),
@@ -392,11 +422,8 @@ class PostTile extends StatelessWidget {
     required double spacing,
   }) {
     final scheme = context.colorScheme;
-    final authorName = remarkNameOf(
-      context,
-      post.author.id,
-      post.author.displayName,
-    );
+    final authorName = post.author.displayName;
+    final authorRemark = remarkOf(context, post.author.id);
     final meta = floorMetaLine(
       userName: showUsername ? post.author.atUserName : '',
       floor: post.floor,
@@ -433,6 +460,7 @@ class PostTile extends StatelessWidget {
                         child: Row(
                           children: [
                             Flexible(
+                              flex: 2,
                               child: GestureDetector(
                                 onTap: onAuthorTap,
                                 child: Text(
@@ -449,9 +477,11 @@ class PostTile extends StatelessWidget {
                                 ),
                               ),
                             ),
-                            if (authorName != post.author.displayName) ...[
-                              const SizedBox(width: 4),
-                              AuthorRemarkMark(color: scheme.onSurfaceVariant),
+                            if (authorRemark.isNotEmpty) ...[
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: AuthorRemarkBadge(remark: authorRemark),
+                              ),
                             ],
                             if (_isLz) ...[
                               const SizedBox(width: 6),
@@ -912,11 +942,8 @@ class _SubPostPreviewLine extends StatelessWidget {
         .tuneText(AppTextStyle.subheadline, FontCategory.subpost)
         .copyWith(color: scheme.onSurface);
     final emoSize = (style.fontSize ?? 15.0) * 1.25;
-    final subAuthorName = remarkNameOf(
-      context,
-      sub.author.id,
-      sub.author.displayName,
-    );
+    final subAuthorName = sub.author.displayName;
+    final subAuthorRemark = remarkOf(context, sub.author.id);
 
     // 楼中楼预览曾经把富文本压成纯串，表情会露出 `#(滑稽)` 这种标记；
     // 这里按节点逐个拼，表情走内联图，拿不到图才退回标记文本。
@@ -968,12 +995,19 @@ class _SubPostPreviewLine extends StatelessWidget {
                 .tuneText(AppTextStyle.subheadline, FontCategory.author)
                 .copyWith(color: scheme.primary),
           ),
-          if (subAuthorName != sub.author.displayName)
-            TextSpan(
-              text: ' [备注]',
-              style: AppTextStyle.caption1
-                  .of(context)
-                  .copyWith(color: scheme.onSurfaceVariant),
+          if (subAuthorRemark.isNotEmpty)
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 110),
+                  child: AuthorRemarkBadge(
+                    remark: subAuthorRemark,
+                    compact: true,
+                  ),
+                ),
+              ),
             ),
           if (showUsername && sub.author.atUserName.isNotEmpty)
             TextSpan(

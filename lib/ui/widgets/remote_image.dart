@@ -83,8 +83,9 @@ class RemoteImage extends StatelessWidget {
         normalized,
         cacheWidth: quantizedW,
       );
-      final disableAnim =
-          !fadeIn || (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
+      final outerDisableAnim =
+          MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+      final disableAnim = !fadeIn || outerDisableAnim;
 
       child = Image(
         image: provider,
@@ -119,6 +120,9 @@ class RemoteImage extends StatelessWidget {
           return _FadeInImageFrame(child: img);
         },
       );
+      if (outerDisableAnim) {
+        child = _allowAnimatedImage(child);
+      }
     }
     if (radius > 0) {
       final isCircle =
@@ -195,8 +199,10 @@ class TiebaEmoticonImage extends StatelessWidget {
       return Text('#($fallbackName)', style: fallbackStyle);
     }
     final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
+    final outerDisableAnim =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final decodeWidth = (size * dpr).round().clamp(32, 128);
-    return Image(
+    Widget child = Image(
       image: TiebaCachedImageProvider(normalized, cacheWidth: decodeWidth),
       width: size,
       height: size,
@@ -205,8 +211,23 @@ class TiebaEmoticonImage extends StatelessWidget {
       filterQuality: FilterQuality.low,
       errorBuilder: (_, _, _) => Text('#($fallbackName)', style: fallbackStyle),
     );
+    if (outerDisableAnim) {
+      child = _allowAnimatedImage(child);
+    }
+    return child;
   }
 }
+
+/// 局部解除 `MediaQuery.disableAnimations`，避免「减少界面动效」或系统
+/// `transition_animation_scale=0` 把 GIF / APNG / 动画 WebP 冻在首帧（issue #38-2）。
+/// 淡入等 UI 动效已在外层读取原始设置并照常关闭；`TickerMode` 仍保持不变，
+/// 离屏/非当前路由照常暂停帧解码。
+Widget _allowAnimatedImage(Widget image) => Builder(
+  builder: (context) => MediaQuery(
+    data: MediaQuery.of(context).copyWith(disableAnimations: false),
+    child: image,
+  ),
+);
 
 class Avatar extends StatelessWidget {
   const Avatar({

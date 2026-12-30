@@ -12,6 +12,7 @@ import '../../data/settings.dart';
 import '../../data/store.dart';
 import '../routes.dart';
 import '../theme.dart';
+import '../widgets/author_remark.dart';
 import '../widgets/common.dart';
 import '../widgets/glyphs.dart';
 import '../widgets/press_scale.dart';
@@ -152,11 +153,11 @@ class _UserProfilePageState extends State<UserProfilePage> {
     final hideIpAddress = context.select<FrostedSettings, bool>(
       (s) => s.hideIpAddress,
     );
-    // 设过备注就整页都按备注叫，标题栏与后续菜单用同一个名字。
+    // 标题栏始终保留对方原昵称，备注以独立徽标紧随头像下方展示。
     final remark = context.select<FrostedStore, String>(
       (s) => s.remarkFor(_user.id > 0 ? _user.id : (widget.uid ?? 0)),
     );
-    final displayName = remark.isNotEmpty ? remark : _user.displayName;
+    final displayName = _user.displayName;
     // 资料还没回来时（或接口只给了空壳）用入口带进来的 uid，按钮才不会闪没。
     final profileUid = _user.id > 0 ? _user.id : (widget.uid ?? 0);
     final isSelf = myUid.isNotEmpty && myUid == '$profileUid';
@@ -196,11 +197,12 @@ class _UserProfilePageState extends State<UserProfilePage> {
                         final picked = await showFrostedChoices<String>(
                           context,
                           title: displayName,
+                          showActionIcons: true,
                           choices: [
                             FrostedChoice(
                               value: 'remark',
                               label: remark.isEmpty ? '设置备注' : '修改备注',
-                              subtitle: remark.isEmpty ? null : remark,
+                              subtitle: remark.isEmpty ? null : '当前备注：$remark',
                             ),
                             const FrostedChoice(
                               value: 'block',
@@ -244,6 +246,13 @@ class _UserProfilePageState extends State<UserProfilePage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (remark.isNotEmpty) ...[
+                      GestureDetector(
+                        onTap: !isSelf && profileUid > 0 ? _editRemark : null,
+                        child: AuthorRemarkBadge(remark: remark),
+                      ),
+                      const SizedBox(height: 6),
+                    ],
                     Row(
                       children: [
                         if (SexBadge.supports(_user.sex)) ...[

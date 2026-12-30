@@ -122,6 +122,13 @@ const List<SettingsSearchEntry> settingsSearchIndex = [
     onOpen: openSettingsFont,
   ),
   SettingsSearchEntry(
+    title: '正文左右边距',
+    section: '字体与排版',
+    subtitle: '统一调节信息流与帖子详情正文 / 楼层 / 楼中楼左右留白（0–32dp）',
+    keywords: ['zwzybj', 'bj', 'lb', 'zwbj', '边距', '留白', '左右边距', '正文边距'],
+    onOpen: openSettingsFont,
+  ),
+  SettingsSearchEntry(
     title: '自定义阅读字体',
     section: '字体与排版',
     subtitle: '导入本地 TTF / OTF / TTC 字体文件并即时应用',
@@ -502,6 +509,24 @@ const List<SettingsSearchEntry> settingsSearchIndex = [
       '关于 TiebaFrosted',
     ],
     onOpen: openAbout,
+  ),
+  SettingsSearchEntry(
+    title: '软件交流群',
+    section: '系统与关于',
+    subtitle: 'AAAsoft深入交流 · QQ 群号 1015923440',
+    keywords: [
+      'jlq',
+      'rjjlq',
+      'qq',
+      'qun',
+      '交流群',
+      '软件交流群',
+      'qq群',
+      '反馈',
+      'aaasoft',
+      '1015923440',
+    ],
+    onOpen: openCommunityGroup,
   ),
   SettingsSearchEntry(
     title: '账号管理',

@@ -210,6 +210,11 @@ class FrostedSettings extends ChangeNotifier {
   /// 是否已展示或跳过 MD Glass 2.0 四屏欢迎页与使用指南。
   bool v2WelcomeShown = false;
 
+  /// 更新后首次启动的「软件交流群」弹窗是否已展示。
+  ///
+  /// 不加入备份白名单，确保各端独立记录。
+  bool communityGroupPromptSeen = false;
+
   /// 2.0「求 Star」页是否已经触发过。
   ///
   /// 记的是「**显示过**」这一次：页面一挂载就置位并落盘，之后任何一次冷启动
@@ -234,7 +239,7 @@ class FrostedSettings extends ChangeNotifier {
   /// Material 3 毛玻璃模糊半径系数（0.0 ~ 1.5，默认 1.0）。
   double m3GlassBlur = M3GlassConfig.defaultBlurScale;
 
-  /// Material 3 底栏形态（默认 76dp 贴底毛玻璃，可选 64dp 悬浮毛玻璃胶囊）。
+  /// Material 3 底栏形态（默认 62dp 贴底毛玻璃，可选 62dp 悬浮毛玻璃胶囊，随大字号增高）。
   M3DockLayout m3DockLayout = M3DockLayout.fixed;
 
   M3GlassConfig get m3GlassConfig => M3GlassConfig(
@@ -302,6 +307,12 @@ class FrostedSettings extends ChangeNotifier {
 
   /// 全局阅读行距倍率（0.85～1.50，1.0 为默认），与分类行距微调相乘生效。
   double lineHeightScale = 1.0;
+
+  /// 正文左右边距（0～32dp，默认 16dp），作用于信息流与帖子详情正文 / 楼层 / 楼中楼。
+  static const double defaultStatusSidePadding = 16;
+  static const double minStatusSidePadding = 0;
+  static const double maxStatusSidePadding = 32;
+  double statusSidePadding = defaultStatusSidePadding;
 
   /// 信息流预览图大小档位（紧凑 / 标准 / 大图）。
   FeedImageSize feedImageSize = FeedImageSize.standard;
@@ -531,6 +542,7 @@ class FrostedSettings extends ChangeNotifier {
     final contrastIdx = _readIntOrNull('contrast_level');
     contrastLevel = M3ContrastLevel.fromIndex(contrastIdx);
     v2WelcomeShown = _readBool('v2_welcome_shown', false);
+    communityGroupPromptSeen = _readBool('community_group_prompt_seen', false);
     v2StarAsked = _readBool('v2_star_asked', false);
     launchCount = _readInt('launch_count', 0).clamp(0, 1 << 20);
     final m3StyleIdx = _readIntOrNull('m3_color_style');
@@ -596,6 +608,10 @@ class FrostedSettings extends ChangeNotifier {
     fontScale = _readDouble('font_scale', 1.0).clamp(0.85, 1.3);
     fontTuning = decodeFontTuning(_readStringOrNull('font_tuning'));
     lineHeightScale = stepLineHeight(_readDouble('line_height_scale', 1.0), 0);
+    statusSidePadding = _readDouble(
+      'status_side_padding',
+      defaultStatusSidePadding,
+    ).clamp(minStatusSidePadding, maxStatusSidePadding).roundToDouble();
     feedImageSize = FeedImageSize.fromIndex(_readIntOrNull('feed_image_size'));
     final layoutIdx = _readInt('tablet_layout', TabletLayout.auto.index);
     tabletLayout =
@@ -739,6 +755,14 @@ class FrostedSettings extends ChangeNotifier {
     v2WelcomeShown = value;
     notifyListeners();
     await _prefs.setBool('v2_welcome_shown', value);
+  }
+
+  /// 标记「软件交流群」首次启动提示是否已展示（同步置位后再落盘）。
+  void applyCommunityGroupPromptSeen(bool value) {
+    if (communityGroupPromptSeen == value) return;
+    communityGroupPromptSeen = value;
+    notifyListeners();
+    _prefs.setBool('community_group_prompt_seen', value);
   }
 
   /// 记一次冷启动，并给出本次要不要弹「求 Star」页。
@@ -1073,6 +1097,16 @@ class FrostedSettings extends ChangeNotifier {
     lineHeightScale = next;
     notifyListeners();
     await _prefs.setDouble('line_height_scale', next);
+  }
+
+  Future<void> setStatusSidePadding(double value) async {
+    final next = value
+        .clamp(minStatusSidePadding, maxStatusSidePadding)
+        .roundToDouble();
+    if ((statusSidePadding - next).abs() < 0.001) return;
+    statusSidePadding = next;
+    notifyListeners();
+    await _prefs.setDouble('status_side_padding', next);
   }
 
   Future<void> setFeedImageSize(FeedImageSize value) async {

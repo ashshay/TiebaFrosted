@@ -590,6 +590,9 @@ class TiebaOriginThread {
   final TiebaUser author;
   final TiebaAgree agree;
 
+  /// 服务端 `OriginThreadInfo.reply_num` 包含主楼（1 楼），展示真实回复数时扣掉主楼。
+  int get displayReplyNum => replyNum > 0 ? replyNum - 1 : 0;
+
   int get effectiveThreadId => int.tryParse(threadId.trim()) ?? 0;
 
   String get displayTitle {
@@ -686,6 +689,9 @@ class TiebaThread {
   final int viewNum;
   final int shareNum;
   final TiebaAgree agree;
+
+  /// 服务端 `ThreadInfo.reply_num` 包含主楼（1 楼），展示真实回复数时扣掉主楼。
+  int get displayReplyNum => replyNum > 0 ? replyNum - 1 : 0;
   final int createTime;
   final int lastTimeInt;
   final String lastTimeStr;

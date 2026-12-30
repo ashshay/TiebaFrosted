@@ -88,11 +88,8 @@ class SubPostTile extends StatelessWidget {
     required bool hideIpAddress,
   }) {
     final scheme = context.colorScheme;
-    final authorName = remarkNameOf(
-      context,
-      subPost.author.id,
-      subPost.author.displayName,
-    );
+    final authorName = subPost.author.displayName;
+    final authorRemark = remarkOf(context, subPost.author.id);
     final meta = joinMeta([
       if (showUsername) subPost.author.atUserName,
       if (subPost.time > 0) formatTiebaTime(subPost.time),
@@ -119,6 +116,7 @@ class SubPostTile extends StatelessWidget {
                 Row(
                   children: [
                     Flexible(
+                      flex: 2,
                       child: GestureDetector(
                         onTap: onAuthorTap,
                         child: Text(
@@ -135,9 +133,9 @@ class SubPostTile extends StatelessWidget {
                         ),
                       ),
                     ),
-                    if (authorName != subPost.author.displayName) ...[
-                      const SizedBox(width: 4),
-                      AuthorRemarkMark(color: scheme.onSurfaceVariant),
+                    if (authorRemark.isNotEmpty) ...[
+                      const SizedBox(width: 6),
+                      Flexible(child: AuthorRemarkBadge(remark: authorRemark)),
                     ],
                     if (_isLz) ...[
                       const SizedBox(width: 6),
@@ -232,11 +230,8 @@ class SubPostTile extends StatelessWidget {
     required bool hideIpAddress,
   }) {
     final scheme = context.colorScheme;
-    final authorName = remarkNameOf(
-      context,
-      subPost.author.id,
-      subPost.author.displayName,
-    );
+    final authorName = subPost.author.displayName;
+    final authorRemark = remarkOf(context, subPost.author.id);
     final meta = joinMeta([
       if (showUsername) subPost.author.atUserName,
       if (subPost.time > 0) formatTiebaDay(subPost.time),
@@ -265,6 +260,7 @@ class SubPostTile extends StatelessWidget {
                   Row(
                     children: [
                       Flexible(
+                        flex: 2,
                         child: GestureDetector(
                           onTap: onAuthorTap,
                           child: Text(
@@ -281,9 +277,11 @@ class SubPostTile extends StatelessWidget {
                           ),
                         ),
                       ),
-                      if (authorName != subPost.author.displayName) ...[
-                        const SizedBox(width: 4),
-                        AuthorRemarkMark(color: scheme.onSurfaceVariant),
+                      if (authorRemark.isNotEmpty) ...[
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: AuthorRemarkBadge(remark: authorRemark),
+                        ),
                       ],
                       if (_isLz) ...[
                         const SizedBox(width: 6),

@@ -218,8 +218,8 @@ Future<void> _pickM3DockLayout(
           value: layout,
           label: layout.label,
           subtitle: layout == M3DockLayout.fixed
-              ? '默认：76dp 通栏贴底色调毛玻璃'
-              : '64dp 悬浮毛玻璃胶囊（与液态玻璃底栏等宽居中对齐）',
+              ? '默认：62dp 通栏贴底色调毛玻璃（随大字号增高）'
+              : '62dp 悬浮毛玻璃胶囊（与液态玻璃底栏等高、等宽居中对齐）',
           selected: settings.m3DockLayout == layout,
         ),
     ],

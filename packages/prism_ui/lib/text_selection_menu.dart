@@ -207,6 +207,11 @@ class _TextSelectionMenuState extends State<TextSelectionMenu> {
             ContextMenuButtonType.custom
                 when button.label == localizations.select =>
               item(Glyphs.selectAll, button.label!, onPressed),
+            ContextMenuButtonType.custom => item(
+              _customGlyph(button.label ?? ''),
+              button.label ?? '…',
+              onPressed,
+            ),
             _ => null,
           },
     ];
@@ -227,6 +232,22 @@ class _TextSelectionMenuState extends State<TextSelectionMenu> {
         ? _popupRoute(navigatorBox, items)
         : _editMenuRoute(navigatorBox, items);
     unawaited(navigator.push(route).whenComplete(() => _handlePopped(route)));
+  }
+
+  /// 自定义菜单项的图标：宿主可以在选择菜单里追加「评论 / 分享 / 引用」等动作。
+  static Glyph _customGlyph(String label) {
+    final text = label.toLowerCase();
+    if (text.contains('评') ||
+        text.contains('划线') ||
+        text.contains('comment')) {
+      return ActionGlyphs.comment;
+    }
+    if (text.contains('分享') || text.contains('share')) {
+      return ActionGlyphs.share;
+    }
+    if (text.contains('复制') || text.contains('copy')) return Glyphs.copy;
+    if (text.contains('引用') || text.contains('quote')) return Glyphs.edit;
+    return ActionGlyphs.moreHorizontal;
   }
 
   PopupRoute<void> _editMenuRoute(

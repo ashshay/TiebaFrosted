@@ -239,6 +239,20 @@ class _NotificationsPageState extends State<NotificationsPage> {
           hasMore: st.hasMore,
         ),
       );
+      final lifecycle = WidgetsBinding.instance.lifecycleState;
+      final appForeground =
+          lifecycle == null || lifecycle == AppLifecycleState.resumed;
+      final tabVisible =
+          tab == _tab &&
+          TickerMode.valuesOf(context).enabled &&
+          Visibility.of(context);
+      if (refresh && appForeground && tabVisible) {
+        try {
+          context.read<NoticeCenter>().markKindSeen(kindOf(tab));
+        } on ProviderNotFoundException {
+          // 独立组件测试可能未挂载 NoticeCenter。
+        }
+      }
       unawaited(_hydrate(tab));
     } on Object catch (e) {
       if (!mounted) return;

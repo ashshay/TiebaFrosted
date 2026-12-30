@@ -53,7 +53,8 @@ class ChatPage extends StatefulWidget {
   State<ChatPage> createState() => _ChatPageState();
 }
 
-class _ChatPageState extends State<ChatPage> {
+class _ChatPageState extends State<ChatPage>
+    with KeyboardHeightCapture<ChatPage> {
   final TextEditingController _input = TextEditingController();
   final FocusNode _focusNode = FocusNode();
   bool _loading = true;
@@ -1061,9 +1062,9 @@ class _ChatPageState extends State<ChatPage> {
               ),
               IconButton(
                 onPressed: _toggleEmojis,
-                tooltip: '表情',
+                tooltip: _showEmojis ? '键盘' : '表情',
                 icon: GlyphIcon(
-                  FrostedGlyphs.emoji,
+                  _showEmojis ? FrostedGlyphs.keyboard : FrostedGlyphs.emoji,
                   size: 22,
                   color: _showEmojis ? scheme.primary : scheme.onSurfaceVariant,
                 ),
@@ -1115,7 +1116,7 @@ class _ChatPageState extends State<ChatPage> {
           curve: Curves.easeOutCubic,
           child: _showEmojis
               ? TiebaEmojiPanel(
-                  height: 210,
+                  height: emojiPanelHeight(210, bottom),
                   bottomPadding: bottom,
                   onSelect: _insertEmoji,
                   onSelectSticker: _sendSticker,

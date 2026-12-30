@@ -41,7 +41,11 @@ class _EmptyAdapter implements HttpClientAdapter {
 }
 
 Future<FrostedSettings> _settings([Map<String, Object> seed = const {}]) async {
-  SharedPreferences.setMockInitialValues({'v2_welcome_shown': true, ...seed});
+  SharedPreferences.setMockInitialValues({
+    'v2_welcome_shown': true,
+    'community_group_prompt_seen': true,
+    ...seed,
+  });
   final prefs = await SharedPreferences.getInstance();
   return FrostedSettings(prefs);
 }

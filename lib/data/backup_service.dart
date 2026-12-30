@@ -96,6 +96,7 @@ abstract final class BackupService {
     'font_scale',
     'font_tuning',
     'line_height_scale',
+    'status_side_padding',
     'feed_image_size',
     'tablet_layout',
     'load_origin_image',

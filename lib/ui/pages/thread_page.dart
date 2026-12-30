@@ -1188,6 +1188,7 @@ class _ThreadPageState extends State<ThreadPage> {
     final picked = await showFrostedChoices<String>(
       context,
       title: '帖子操作',
+      showActionIcons: true,
       choices: [
         FrostedChoice(
           value: 'lz',
@@ -1329,13 +1330,11 @@ class _ThreadPageState extends State<ThreadPage> {
     final isOp = post.floor == 1;
     final replyEnabled = !context.read<FrostedSettings>().hideReplyComposer;
     final remark = context.read<FrostedStore>().remarkFor(post.author.id);
-    final authorName = context.read<FrostedStore>().nameFor(
-      post.author.id,
-      post.author.displayName,
-    );
+    final authorName = post.author.displayName;
     final picked = await showFrostedChoices<String>(
       context,
       title: '${post.floor}楼 · $authorName',
+      showActionIcons: true,
       choices: [
         if (replyEnabled) const FrostedChoice(value: 'reply', label: '回复此楼'),
         // 主楼没有楼中楼，别给一个点进去空空如也的入口。
@@ -1545,6 +1544,7 @@ class _ThreadPageState extends State<ThreadPage> {
     final action = await showFrostedChoices<String>(
       context,
       title: '保存方式',
+      showActionIcons: true,
       choices: [
         const FrostedChoice(value: 'copy', label: '复制 Markdown 到剪贴板'),
         const FrostedChoice(value: 'share', label: '系统分享'),
@@ -1584,7 +1584,12 @@ class _ThreadPageState extends State<ThreadPage> {
     }
     return pushPage(
       context,
-      ShareCardPage(thread: _thread, post: post, topReply: topReply),
+      ShareCardPage(
+        thread: _thread,
+        post: post,
+        originPost: post.floor > 1 ? _firstFloor : null,
+        topReply: topReply,
+      ),
     );
   }
 
@@ -1953,7 +1958,7 @@ class _ThreadPageState extends State<ThreadPage> {
           PositionedDirectional(
             end: 16,
             bottom: MediaQuery.paddingOf(context).bottom + 76,
-            child: FloatingActionButton.extended(
+            child: FrostedGlassFab(
               extended: _fabExtended,
               tooltip: '回复',
               icon: const GlyphIcon(FrostedGlyphs.edit, size: 22),
@@ -2013,12 +2018,13 @@ class _ThreadPageState extends State<ThreadPage> {
     }
 
     final bottomPad = MediaQuery.paddingOf(context).bottom + 96;
+    final side = statusSideOf(context);
     return CustomScrollView(
       controller: _scroll,
       scrollCacheExtent: const ScrollCacheExtent.pixels(600),
       slivers: [
         SliverPadding(
-          padding: EdgeInsets.fromLTRB(14, top + 8, 14, 0),
+          padding: EdgeInsets.fromLTRB(side, top + 8, side, 0),
           sliver: SliverToBoxAdapter(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -2038,7 +2044,7 @@ class _ThreadPageState extends State<ThreadPage> {
                               : _firstFloor!),
                     lzUserId: _lzUserId,
                     isFirstFloor: true,
-                    replyCount: _thread.replyNum,
+                    replyCount: _thread.displayReplyNum,
                     // 标题并进主楼正文首行，不再单独占一块。
                     leadingTitle: _thread.displayTitle,
                     commentStyle: commentStyle,
@@ -2202,9 +2208,38 @@ class _ThreadPageState extends State<ThreadPage> {
                 ),
               ),
             )
-          else
+          else ...[
+            if (_firstFloor != null)
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(18, 2, 18, 8),
+                sliver: SliverToBoxAdapter(
+                  child: Row(
+                    children: [
+                      Text(
+                        _thread.displayReplyNum > 0
+                            ? '全部回复 · ${formatCount(_thread.displayReplyNum)}'
+                            : '全部回复',
+                        style: AppTextStyle.footnote
+                            .of(context, emphasized: true)
+                            .copyWith(color: scheme.onSurfaceVariant),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Container(
+                          height: 0.5,
+                          color: scheme.outlineVariant.withValues(
+                            alpha: scheme.brightness == Brightness.dark
+                                ? 0.45
+                                : 0.6,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: 14),
+              padding: EdgeInsets.symmetric(horizontal: side),
               sliver: SliverList.separated(
                 itemCount: _visiblePosts.length,
                 // 楼层之间的竖直间隙：卡片是一张张卡面，缝隙窄；融合靠留白分层，
@@ -2271,9 +2306,10 @@ class _ThreadPageState extends State<ThreadPage> {
                 },
               ),
             ),
+          ],
           SliverToBoxAdapter(
             child: Padding(
-              padding: EdgeInsets.fromLTRB(14, 0, 14, bottomPad),
+              padding: EdgeInsets.fromLTRB(side, 0, side, bottomPad),
               child: _loadingMore
                   ? const Padding(
                       padding: EdgeInsets.symmetric(vertical: 16),

@@ -8,25 +8,40 @@ library;
 
 import 'dart:typed_data';
 
-/// 地址看着像动图（GIF / 带 `format=gif` 的 CDN 路径）。
+final RegExp _firstGifQueryParam = RegExp(r'(?:[?&])first_gif=1(?:&|$)');
+
+/// 地址是否显式要求服务端只返回 GIF 的静态首帧（例如 `first_gif=1`）。
+bool isStaticGifPreviewUrl(String url) =>
+    _firstGifQueryParam.hasMatch(url.toLowerCase());
+
+/// 地址看着像动图（GIF / 带 `format=gif` 的 CDN 路径，且不是 `first_gif=1` 首帧）。
 ///
 /// 只看扩展名与查询参数，不发请求：动图解码代价高，还要跳过下采样，
 /// 调用方（[RemoteImage]）要在建 provider 之前就知道。
 bool looksAnimatedImageUrl(String url) {
   final lower = url.toLowerCase();
+  if (_firstGifQueryParam.hasMatch(lower)) return false;
   return lower.contains('.gif') ||
       lower.contains('format=gif') ||
       lower.contains('ftp=gif');
 }
 
 /// 从候选地址里挑一个展示地址：
-/// 先看有没有动图，有就取排在最前面的那个；否则退回「第一个非空」的旧行为。
+/// 先看有没有动图，有就取排在最前面的那个；否则若候选里出现 `first_gif=1`
+/// 首帧标记，则避开首帧改取非首帧地址；再退回「第一个非空」的旧行为。
 ///
 /// [candidates] 按调用方原本的优先级排列，所以非动图场景与改造前逐字节一致。
 String pickImageUrl(List<String> candidates) {
   for (final candidate in candidates) {
     if (candidate.isNotEmpty && looksAnimatedImageUrl(candidate)) {
       return candidate;
+    }
+  }
+  if (candidates.any(isStaticGifPreviewUrl)) {
+    for (final candidate in candidates) {
+      if (candidate.isNotEmpty && !isStaticGifPreviewUrl(candidate)) {
+        return candidate;
+      }
     }
   }
   for (final candidate in candidates) {
@@ -43,14 +58,75 @@ String matchAnimatedOrigin({
   required String origin,
   required List<String> candidates,
 }) {
-  if (!looksAnimatedImageUrl(display)) return origin;
-  if (looksAnimatedImageUrl(origin)) return origin;
-  for (final candidate in candidates) {
-    if (candidate.isNotEmpty && looksAnimatedImageUrl(candidate)) {
-      return candidate;
+  if (looksAnimatedImageUrl(display)) {
+    if (looksAnimatedImageUrl(origin)) return origin;
+    for (final candidate in candidates) {
+      if (candidate.isNotEmpty && looksAnimatedImageUrl(candidate)) {
+        return candidate;
+      }
     }
+    return display;
   }
-  return display;
+  if (isStaticGifPreviewUrl(origin) &&
+      display.isNotEmpty &&
+      !isStaticGifPreviewUrl(display)) {
+    for (final candidate in candidates) {
+      if (candidate.isNotEmpty && !isStaticGifPreviewUrl(candidate)) {
+        return candidate;
+      }
+    }
+    return display;
+  }
+  return origin;
+}
+
+/// 按文件头魔数识别图片扩展名（`gif` / `png` / `webp` / `jpg`），未知时返回 null。
+///
+/// 贴吧部分动图 URL 以 `.jpg` 结尾但实际返回 `GIF89a` 字节，保存与分享时
+/// 不能只信 URL 后缀（issue #38-2）。
+String? detectImageExtension(Uint8List bytes) {
+  // GIF：GIF87a / GIF89a
+  if (bytes.length >= 6 &&
+      bytes[0] == 0x47 &&
+      bytes[1] == 0x49 &&
+      bytes[2] == 0x46 &&
+      bytes[3] == 0x38 &&
+      (bytes[4] == 0x37 || bytes[4] == 0x39) &&
+      bytes[5] == 0x61) {
+    return 'gif';
+  }
+  // PNG：8 字节签名
+  if (bytes.length >= 8 &&
+      bytes[0] == 0x89 &&
+      bytes[1] == 0x50 &&
+      bytes[2] == 0x4E &&
+      bytes[3] == 0x47 &&
+      bytes[4] == 0x0D &&
+      bytes[5] == 0x0A &&
+      bytes[6] == 0x1A &&
+      bytes[7] == 0x0A) {
+    return 'png';
+  }
+  // WebP：RIFF....WEBP
+  if (bytes.length >= 12 &&
+      bytes[0] == 0x52 &&
+      bytes[1] == 0x49 &&
+      bytes[2] == 0x46 &&
+      bytes[3] == 0x46 &&
+      bytes[8] == 0x57 &&
+      bytes[9] == 0x45 &&
+      bytes[10] == 0x42 &&
+      bytes[11] == 0x50) {
+    return 'webp';
+  }
+  // JPEG：FF D8 FF
+  if (bytes.length >= 3 &&
+      bytes[0] == 0xFF &&
+      bytes[1] == 0xD8 &&
+      bytes[2] == 0xFF) {
+    return 'jpg';
+  }
+  return null;
 }
 
 /// 按文件头判断是不是动图：GIF / APNG / 动画 WebP，与 URL 后缀无关。

@@ -53,7 +53,8 @@ class ReplyPage extends StatefulWidget {
   State<ReplyPage> createState() => _ReplyPageState();
 }
 
-class _ReplyPageState extends State<ReplyPage> {
+class _ReplyPageState extends State<ReplyPage>
+    with KeyboardHeightCapture<ReplyPage> {
   final TextEditingController _title = TextEditingController();
   final TextEditingController _content = TextEditingController();
   final List<File> _images = [];
@@ -381,9 +382,11 @@ class _ReplyPageState extends State<ReplyPage> {
                     onPressed: _submitting
                         ? null
                         : () => setState(() => _showEmojis = !_showEmojis),
-                    tooltip: '表情',
+                    tooltip: _showEmojis ? '键盘' : '表情',
                     icon: GlyphIcon(
-                      FrostedGlyphs.emoji,
+                      _showEmojis
+                          ? FrostedGlyphs.keyboard
+                          : FrostedGlyphs.emoji,
                       size: 22,
                       color: _showEmojis ? scheme.primary : scheme.onSurface,
                     ),
@@ -457,7 +460,7 @@ class _ReplyPageState extends State<ReplyPage> {
             alignment: Alignment.topCenter,
             child: _showEmojis
                 ? TiebaEmojiPanel(
-                    height: 220,
+                    height: emojiPanelHeight(220, bottom),
                     bottomPadding: bottom,
                     onSelect: _insertEmoji,
                     onSelectSticker: _selectSticker,

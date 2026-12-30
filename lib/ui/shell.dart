@@ -19,6 +19,7 @@ import '../data/updater.dart';
 import 'chrome.dart';
 import 'desktop_shortcuts.dart';
 import 'dock_tab_ui.dart';
+import 'pages/community_group_page.dart';
 import 'pages/feed_page.dart';
 import 'pages/home_page.dart';
 import 'pages/me_page.dart';
@@ -29,6 +30,7 @@ import 'routes.dart';
 import 'widgets/common.dart';
 import 'widgets/glyphs.dart';
 import 'widgets/remote_image.dart';
+import 'widgets/tab_transition.dart';
 
 /// 应用主壳：四格页面（首页 / 动态 / 消息 / 我的）+ Prism 液态玻璃底栏。
 ///
@@ -65,6 +67,8 @@ class _FrostedShellState extends State<FrostedShell>
   /// 判定来自 [FrostedSettings.registerLaunch]（进程入口只算一次）；这里留一个
   /// 本地开关，好让用户点完按钮后当场收回，而不用等一次重建。
   bool _showStarAsk = false;
+  bool _promptsScheduled = false;
+  bool _autoUpdateTriggered = false;
 
   @override
   void initState() {
@@ -109,7 +113,6 @@ class _FrostedShellState extends State<FrostedShell>
 
       unawaited(_handleInitialNotificationLaunch());
       unawaited(_handleInitialDeepLink());
-      unawaited(_notifyUpdateIfAny());
     });
     // 热启动点击系统通知栏跳转对应帖子或通知中心。
     _noticeTapSub = noticeNotifier.taps.listen((payload) {
@@ -252,8 +255,30 @@ class _FrostedShellState extends State<FrostedShell>
     );
   }
 
+  /// 更新后首次启动先显示一次软件交流群提示，关闭后再检查更新，避免两个
+  /// 弹窗叠在一起。新装用户会等欢迎页与「求 Star」页结束后才走到这里。
+  void _scheduleStartupPrompts() {
+    if (_promptsScheduled) return;
+    _promptsScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_runStartupPrompts());
+    });
+  }
+
+  Future<void> _runStartupPrompts() async {
+    final settings = context.read<FrostedSettings>();
+    if (!settings.communityGroupPromptSeen) {
+      settings.applyCommunityGroupPromptSeen(true);
+      await showCommunityGroupDialog(context);
+    }
+    if (!mounted) return;
+    await _notifyUpdateIfAny();
+  }
+
   /// 冷启动静默检查一次更新；有新版本就弹一条横幅（同一版本只提醒一次）。
   Future<void> _notifyUpdateIfAny() async {
+    if (_autoUpdateTriggered || !mounted) return;
+    _autoUpdateTriggered = true;
     if (!context.read<FrostedSettings>().autoCheckUpdates) return;
     final updater = context.read<FrostedUpdater>();
     await updater.check();
@@ -458,6 +483,8 @@ class _FrostedShellState extends State<FrostedShell>
       return StarRequestPage(onDone: _dismissStarAsk);
     }
 
+    _scheduleStartupPrompts();
+
     final dockAvatar = profileTabAvatar && isLoggedIn ? portrait : '';
     final tabs = [
       for (final name in visibleTabsSig.split(',')) ?DockTab.byName(name),
@@ -478,14 +505,21 @@ class _FrostedShellState extends State<FrostedShell>
       DockLayout.fixed => NavigationDockStyle.fixed,
     };
 
-    final tabs_ = _TabCrossFadeHost(
-      isM3: isM3,
+    final tabs_ = TabCrossFadeHost(
       index: selected < 0 ? 0 : selected,
       children: [for (final tab in tabs) _pageOf(tab, accountKey)],
     );
     final twoPane = context.canShowTwoPane;
-    final homeFab = isM3 && _currentTab == DockTab.home && isLoggedIn
-        ? FloatingActionButton(
+    final unreadNotices = context.select<NoticeCenter, int>(
+      (c) => c.unreadCount,
+    );
+    final unreadDm = context.select<ImCenter, int>((c) => c.totalUnreadCount);
+    final totalUnread = unreadNotices + unreadDm;
+    final messageBadge = totalUnread <= 0
+        ? null
+        : (totalUnread > 99 ? '99+' : '$totalUnread');
+    final homeFab = _currentTab == DockTab.home && isLoggedIn
+        ? FrostedGlassFab(
             tooltip: '一键签到',
             onPressed: () => unawaited(runOneClickOkSign(context)),
             icon: const GlyphIcon(FrostedGlyphs.calendarCheck, size: 24),
@@ -531,6 +565,7 @@ class _FrostedShellState extends State<FrostedShell>
               NavigationDockDestination(
                 glyph: tab.glyph,
                 label: tab.label,
+                badge: tab == DockTab.notifications ? messageBadge : null,
                 icon: tab == DockTab.me && dockAvatar.isNotEmpty
                     ? Avatar(url: dockAvatar, size: 28)
                     : null,
@@ -583,72 +618,6 @@ class _FrostedShellState extends State<FrostedShell>
           dockStyle: dockStyle,
         ),
       ),
-    );
-  }
-}
-
-/// 保留 [IndexedStack] 保活状态；M3 下切 Tab 触发 180ms 轻量 Fade-Through。
-class _TabCrossFadeHost extends StatefulWidget {
-  const _TabCrossFadeHost({
-    required this.isM3,
-    required this.index,
-    required this.children,
-  });
-
-  final bool isM3;
-  final int index;
-  final List<Widget> children;
-
-  @override
-  State<_TabCrossFadeHost> createState() => _TabCrossFadeHostState();
-}
-
-class _TabCrossFadeHostState extends State<_TabCrossFadeHost>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _fade = AnimationController(
-    vsync: this,
-    duration: M3Motion.fadeThroughDuration,
-    value: 1,
-  );
-
-  @override
-  void didUpdateWidget(covariant _TabCrossFadeHost oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.isM3 &&
-        oldWidget.index != widget.index &&
-        !context.disableAnimations) {
-      _fade.forward(from: 0);
-    }
-  }
-
-  @override
-  void dispose() {
-    _fade.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // IndexedStack 自身只包 _VisibilityScope 和 ExcludeFocus，不会禁用 TickerMode；
-    // 显式包裹后非当前分栏的 TickerMode.enabled 才为 false，后台页面不会误改共享栏位显隐。
-    final stack = IndexedStack(
-      index: widget.index,
-      children: [
-        for (var i = 0; i < widget.children.length; i++)
-          TickerMode(
-            key: ValueKey('tab-slot-${widget.children[i].key}'),
-            enabled: i == widget.index,
-            child: widget.children[i],
-          ),
-      ],
-    );
-    if (!widget.isM3 || context.disableAnimations) return stack;
-    return FadeTransition(
-      opacity: CurvedAnimation(
-        parent: _fade,
-        curve: Easing.emphasizedDecelerate,
-      ),
-      child: stack,
     );
   }
 }

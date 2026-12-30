@@ -18,6 +18,7 @@ Future<GlobalKey<NavigatorState>> _pumpApp(
   WidgetTester tester, {
   bool armed = true,
   bool? canFallbackPop,
+  double armExtent = double.infinity,
   Size size = const Size(412, 915),
 }) async {
   tester.view.physicalSize = size;
@@ -38,6 +39,7 @@ Future<GlobalKey<NavigatorState>> _pumpApp(
       builder: (context, child) => PredictiveBackEdgeDetector(
         armed: armed,
         canFallbackPop: canFallbackPop,
+        armExtent: armExtent,
         child: child ?? const SizedBox.shrink(),
       ),
     ),
@@ -193,8 +195,8 @@ void main() {
       expect(route.animation!.value, 1);
     });
 
-    testWidgets('条带之外的纵向位置不接管', (tester) async {
-      final navKey = await _pumpApp(tester);
+    testWidgets('有限 200dp 条带之外仍不接管', (tester) async {
+      final navKey = await _pumpApp(tester, armExtent: 200);
       final route = _edgeOnlyRoute(const material.Text('page2'));
       navKey.currentState!.push(route);
       await tester.pumpAndSettle();
@@ -207,6 +209,21 @@ void main() {
         release: false,
       );
       expect(route.animation!.value, 1);
+    });
+
+    testWidgets('默认整屏条带在屏幕高位边缘也能接管', (tester) async {
+      final navKey = await _pumpApp(tester);
+      final route = _edgeOnlyRoute(const material.Text('page2'));
+      navKey.currentState!.push(route);
+      await tester.pumpAndSettle();
+
+      await _dragFromEdge(
+        tester,
+        from: const Offset(4, 120),
+        to: const Offset(320, 120),
+        release: false,
+      );
+      expect(route.animation!.value, lessThan(1));
     });
 
     testWidgets('根页面处没有可返回目标，不接管也不崩', (tester) async {

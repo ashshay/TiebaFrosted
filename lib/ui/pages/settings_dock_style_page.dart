@@ -71,7 +71,7 @@ class SettingsDockStylePage extends StatelessWidget {
                   leading: GlyphIcon(FrostedGlyphs.dock, size: 19),
                   title: Text('M3 统一采用贴底标准底栏'),
                   subtitle: Text(
-                    '76dp 通栏贴底（含手势条安全区），选中项为 64×32dp 胶囊指示器；'
+                    '默认 62dp 通栏贴底（随大字号增高，含手势条安全区），选中项为 64×32dp 胶囊指示器；'
                     '切回 Prism 液态玻璃后自动恢复原有的悬浮 / 固定底栏设置。',
                   ),
                 ),

@@ -82,7 +82,8 @@ Future<void> main(List<String> args) async {
   unawaited(repo.syncDevice());
 
   final updater = FrostedUpdater(prefs);
-  unawaited(updater.loadCurrentVersion());
+  // 更新页、关于页与设置摘要显示的版本号以安装包为准，避免与构建号覆盖后的版本脱节。
+  await updater.loadCurrentVersion();
 
   runApp(
     TiebaFrostedApp(

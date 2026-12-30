@@ -191,6 +191,7 @@ class _ThreadStorePageState extends State<ThreadStorePage> {
     final picked = await showFrostedChoices<String>(
       context,
       title: '收藏夹选项',
+      showActionIcons: true,
       choices: [
         FrostedChoice(
           value: 'toggle_lz',

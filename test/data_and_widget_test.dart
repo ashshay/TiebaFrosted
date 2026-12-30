@@ -90,7 +90,10 @@ void main() {
 
   group('FrostedStore & LocalDb (in-memory)', () {
     test('multi-account switching, block rules, and whitelist precedence', () async {
-      SharedPreferences.setMockInitialValues({'v2_welcome_shown': true});
+      SharedPreferences.setMockInitialValues({
+      'v2_welcome_shown': true,
+      'community_group_prompt_seen': true,
+    });
       final prefs = await SharedPreferences.getInstance();
       final db = LocalDb.inMemory();
       final cookies = CookieVault();
@@ -402,7 +405,10 @@ void main() {
     testWidgets('boots PrismApp with 4-tab NavigationDock cleanly', (
       tester,
     ) async {
-      SharedPreferences.setMockInitialValues({'v2_welcome_shown': true});
+      SharedPreferences.setMockInitialValues({
+      'v2_welcome_shown': true,
+      'community_group_prompt_seen': true,
+    });
       final prefs = await SharedPreferences.getInstance();
       final settings = FrostedSettings(prefs);
       final db = LocalDb.inMemory();

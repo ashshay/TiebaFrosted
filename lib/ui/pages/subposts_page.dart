@@ -282,10 +282,10 @@ class _SubPostsPageState extends State<SubPostsPage> {
     final mine = myUid > 0 && sub.author.id == myUid;
     final threadMine = myUid > 0 && widget.lzUserId == myUid;
     final remark = store.remarkFor(sub.author.id);
-    final authorName = store.nameFor(sub.author.id, sub.author.displayName);
     final picked = await showFrostedChoices<String>(
       context,
-      title: authorName,
+      title: sub.author.displayName,
+      showActionIcons: true,
       choices: [
         const FrostedChoice(value: 'reply', label: '回复此人'),
         const FrostedChoice(value: 'copy', label: '复制这条回复'),
@@ -555,9 +555,9 @@ class _SubPostsPageState extends State<SubPostsPage> {
                 slivers: [
                   SliverPadding(
                     padding: EdgeInsets.fromLTRB(
-                      14,
+                      statusSideOf(context),
                       pageTopInset(context) + 8,
-                      14,
+                      statusSideOf(context),
                       0,
                     ),
                     sliver: SliverToBoxAdapter(
@@ -619,7 +619,9 @@ class _SubPostsPageState extends State<SubPostsPage> {
                     )
                   else
                     SliverPadding(
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: statusSideOf(context),
+                      ),
                       // 融合模式下二级回复收进一块更轻的内层面板：统一底色、
                       // 圆角和内边距，行内不再套卡片；不靠固定左缩进，平板同样适用。
                       sliver: merged
@@ -661,9 +663,9 @@ class _SubPostsPageState extends State<SubPostsPage> {
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: EdgeInsets.fromLTRB(
-                        14,
+                        statusSideOf(context),
                         _loadingMore ? 16 : 8,
-                        14,
+                        statusSideOf(context),
                         bottom + 96,
                       ),
                       child: _loadingMore

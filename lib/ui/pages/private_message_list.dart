@@ -263,6 +263,7 @@ class PrivateMessageListView extends StatelessWidget {
     final picked = await showFrostedChoices<String>(
       context,
       title: conv.displayName,
+      showActionIcons: true,
       choices: [
         FrostedChoice(
           value: 'pin',

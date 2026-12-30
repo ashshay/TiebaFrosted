@@ -40,7 +40,10 @@ class _EmptyAdapter implements HttpClientAdapter {
 /// 会判这个测试脏。统一走 [_withPlatform] 就不用每处都记得。
 Future<void> _pumpApp(WidgetTester tester, Size size) async {
   TabSnapshotCache.instance.configureForTesting(() async => null);
-  SharedPreferences.setMockInitialValues({'v2_welcome_shown': true});
+  SharedPreferences.setMockInitialValues({
+    'v2_welcome_shown': true,
+    'community_group_prompt_seen': true,
+  });
   final prefs = await SharedPreferences.getInstance();
   final settings = FrostedSettings(prefs);
   final db = LocalDb.inMemory();

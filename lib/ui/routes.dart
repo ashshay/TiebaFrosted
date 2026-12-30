@@ -22,6 +22,7 @@ import 'thread_images.dart';
 import 'pages/about_page.dart';
 import 'pages/background_settings_page.dart';
 import 'pages/chat_page.dart';
+import 'pages/community_group_page.dart';
 import 'pages/dock_glass_settings_page.dart';
 import 'pages/drafts_page.dart';
 import 'pages/edit_profile_page.dart';
@@ -191,6 +192,7 @@ Future<bool?> openReply(
   if (warning != WriteWarningChoice.stay || !context.mounted) return null;
   return showFrostedHalfSheet<bool>(
     context: context,
+    keepHeightAboveKeyboard: true,
     builder: (_) => ReplySheet(
       forumId: forumId,
       forumName: forumName,
@@ -550,6 +552,9 @@ Future<void> openSettingsFont(BuildContext context) =>
 Future<void> openAbout(BuildContext context) =>
     pushPage(context, const AboutPage());
 
+Future<void> openCommunityGroup(BuildContext context) =>
+    pushPage(context, const CommunityGroupPage());
+
 Future<void> openV2Onboarding(BuildContext context) =>
     pushPage(context, const OnboardingPage(isModal: true), dragBack: false);
 
@@ -652,6 +657,7 @@ Future<bool> showThreadContextMenu(
   final picked = await showFrostedChoices<String>(
     context,
     title: thread.displayTitle.isNotEmpty ? thread.displayTitle : '帖子操作',
+    showActionIcons: true,
     choices: choices,
   );
   if (picked == null || !context.mounted) return false;

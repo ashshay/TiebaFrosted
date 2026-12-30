@@ -223,6 +223,28 @@ class HalfSheetScope extends InheritedWidget {
       !identical(controller, oldWidget.controller);
 }
 
+/// 把半屏面板内部被 [MediaQuery.removeViewInsets] 移除的键盘高度透传给子树。
+///
+/// 面板里的输入区读不到真实 `viewInsets.bottom`，靠这个 InheritedWidget
+/// 记录最近一次键盘高度，供表情面板高度计算使用。
+class HalfSheetKeyboard extends InheritedWidget {
+  const HalfSheetKeyboard({
+    super.key,
+    required this.height,
+    required super.child,
+  });
+
+  final double height;
+
+  static double of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<HalfSheetKeyboard>()?.height ??
+      0.0;
+
+  @override
+  bool updateShouldNotify(HalfSheetKeyboard oldWidget) =>
+      height != oldWidget.height;
+}
+
 /// 在根导航器上弹出一个物理驱动的非线性半屏面板。
 Future<T?> showFrostedHalfSheet<T>({
   required BuildContext context,
@@ -232,6 +254,7 @@ Future<T?> showFrostedHalfSheet<T>({
   double maxWidth = 640.0,
   bool barrierDismissible = true,
   bool useRootNavigator = true,
+  bool keepHeightAboveKeyboard = false,
 }) {
   final disableAnimations =
       MediaQuery.maybeDisableAnimationsOf(context) ?? false;
@@ -248,6 +271,7 @@ Future<T?> showFrostedHalfSheet<T>({
       expandedHeightFactor: expandedHeightFactor,
       maxWidth: maxWidth,
       disableAnimations: disableAnimations,
+      keepHeightAboveKeyboard: keepHeightAboveKeyboard,
     ),
   );
 }
@@ -270,6 +294,7 @@ class FrostedHalfSheetRoute<T> extends PopupRoute<T>
     this.expandedHeightFactor = 0.86,
     this.maxWidth = 640.0,
     this.disableAnimations = false,
+    this.keepHeightAboveKeyboard = false,
   }) : _barrierColor = barrierColor;
 
   final WidgetBuilder builder;
@@ -278,6 +303,7 @@ class FrostedHalfSheetRoute<T> extends PopupRoute<T>
   final double expandedHeightFactor;
   final double maxWidth;
   final bool disableAnimations;
+  final bool keepHeightAboveKeyboard;
 
   @override
   final bool barrierDismissible;
@@ -720,11 +746,17 @@ class _FrostedHalfSheetHostState<T> extends State<_FrostedHalfSheetHost<T>>
     final route = widget.route;
     final scheme = context.colorScheme;
     final isDark = scheme.brightness == Brightness.dark;
+    final keyboardShift = mq.viewInsets.bottom;
+    // keepHeightAboveKeyboard 时基础高度按“无键盘”计算，键盘只负责整体上移。
     final metrics = HalfSheetPhysics.layoutMetrics(
       viewport: mq.size,
       topInset: mq.padding.top,
-      bottomInset: mq.padding.bottom,
-      keyboard: mq.viewInsets.bottom,
+      // 键盘弹出时 padding.bottom 会被键盘吞成 0；keepHeightAboveKeyboard
+      // 要用稳定的 viewPadding，基础高度才不会跟着悄悄变化。
+      bottomInset: route.keepHeightAboveKeyboard
+          ? mq.viewPadding.bottom
+          : mq.padding.bottom,
+      keyboard: route.keepHeightAboveKeyboard ? 0.0 : keyboardShift,
       initialHeightFactor: route.initialHeightFactor,
       expandedHeightFactor: route.expandedHeightFactor,
       maxSheetWidth: route.maxWidth,
@@ -745,14 +777,17 @@ class _FrostedHalfSheetHostState<T> extends State<_FrostedHalfSheetHost<T>>
 
     // 子树由 RepaintBoundary 隔离：动画逐帧变换时仅合成本层，不重绘内部输入框与表情网格。
     final sheetChild = RepaintBoundary(
-      child: MediaQuery.removeViewInsets(
-        context: context,
-        removeBottom: true,
-        child: HalfSheetScope(
-          controller: _sheetController,
-          child: SurfaceScope(
-            level: SurfaceLevel.page,
-            child: Builder(builder: route.builder),
+      child: HalfSheetKeyboard(
+        height: keyboardShift,
+        child: MediaQuery.removeViewInsets(
+          context: context,
+          removeBottom: true,
+          child: HalfSheetScope(
+            controller: _sheetController,
+            child: SurfaceScope(
+              level: SurfaceLevel.page,
+              child: Builder(builder: route.builder),
+            ),
           ),
         ),
       ),
@@ -791,11 +826,11 @@ class _FrostedHalfSheetHostState<T> extends State<_FrostedHalfSheetHost<T>>
                     _halfHeight +
                     expandT * (_expandedHeight - _halfHeight) +
                     extraRubber;
+                final upperHeight = route.keepHeightAboveKeyboard
+                    ? double.infinity
+                    : metrics.maxHeight + 56.0;
                 final sheetHeight = targetHeight
-                    .clamp(
-                      math.min(180.0, metrics.maxHeight),
-                      metrics.maxHeight + 56.0,
-                    )
+                    .clamp(math.min(180.0, metrics.maxHeight), upperHeight)
                     .toDouble();
 
                 // 1. 垂直位移动画：visualP > 1 时向上微过冲 ~5px，由底部裙边无缝吸收。

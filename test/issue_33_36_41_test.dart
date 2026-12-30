@@ -111,6 +111,7 @@ _makeBaseEnv({Map<String, Object> prefsSeed = const {}}) async {
   SharedPreferences.setMockInitialValues({
     'v2_welcome_shown': true,
     'v2_star_asked': true,
+    'community_group_prompt_seen': true,
     ...prefsSeed,
   });
   final prefs = await SharedPreferences.getInstance();
@@ -410,6 +411,7 @@ void main() {
       SharedPreferences.setMockInitialValues({
         'v2_welcome_shown': true,
         'v2_star_asked': true,
+        'community_group_prompt_seen': true,
       });
       final prefs = await SharedPreferences.getInstance();
       final settings = FrostedSettings(prefs);

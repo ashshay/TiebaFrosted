@@ -233,7 +233,13 @@ void main() {
       final barRect = tester.getRect(find.byType(NavigationBar));
       final fabRect = tester.getRect(find.byType(FloatingActionButton));
       expect(barRect.width, closeTo(412.0, 0.5));
-      expect(barRect.height, closeTo(m3FixedBarHeight, 0.5));
+      expect(
+        barRect.height,
+        closeTo(
+          NavigationDock.heightOf(tester.element(find.byType(NavigationBar))),
+          0.5,
+        ),
+      );
       expect(barRect.top - fabRect.bottom, closeTo(16.0, 0.5));
       expect(find.byType(NavigationDock), findsNothing);
 

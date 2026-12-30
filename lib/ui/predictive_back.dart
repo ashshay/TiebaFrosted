@@ -35,7 +35,9 @@ abstract final class PredictiveBackCompat {
 
   /// Mirrors [fallbackArmed] for widgets that must follow it, chiefly the
   /// in-app edge detector: while the host excuses an edge it has to be armed,
-  /// or the edge becomes a strip no one handles.
+  /// or the edge becomes a strip no one handles. The in-app detector covers
+  /// the whole screen height, while the host shifts its 200dp window to the
+  /// last touch Y (#33).
   static final ValueNotifier<bool> armedListenable = ValueNotifier<bool>(true);
   static bool _domestic = true;
   static bool _reportedNative = false;

@@ -28,7 +28,7 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage> {
   void initState() {
     super.initState();
     final updater = context.read<FrostedUpdater>();
-    if (updater.currentVersion.isEmpty) {
+    if (!FrostedUpdater.installedVersionLoaded) {
       unawaited(updater.loadCurrentVersion());
     }
   }
@@ -86,7 +86,6 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage> {
         final scheme = context.colorScheme;
         final downloader = UpdateDownloader.instance;
         final info = updater.latest;
-        final version = updater.currentVersion;
         final downloadMatches =
             info != null && downloader.info?.version == info.version;
         final canDirect =
@@ -128,9 +127,7 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              version.isEmpty
-                                  ? 'TiebaFrosted'
-                                  : 'TiebaFrosted v$version',
+                              'TiebaFrosted ${FrostedUpdater.versionLabel}',
                               style: AppTextStyle.headline.of(context),
                             ),
                             const SizedBox(height: 3),
