@@ -40,10 +40,12 @@ class SearchThreadView extends StatefulWidget {
     super.key,
     required this.keyword,
     this.forumName,
+    this.topInset = 0,
   });
 
   final String keyword;
   final String? forumName;
+  final double topInset;
 
   @override
   State<SearchThreadView> createState() => _SearchThreadViewState();
@@ -132,7 +134,7 @@ class _SearchThreadViewState extends State<SearchThreadView> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+          padding: EdgeInsets.fromLTRB(14, widget.topInset, 14, 8),
           child: Row(
             children: [
               for (final (code, label) in const [

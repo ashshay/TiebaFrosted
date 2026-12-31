@@ -138,7 +138,7 @@ const List<SettingsSearchEntry> settingsSearchIndex = [
   SettingsSearchEntry(
     title: '布局与导航',
     section: '外观与布局',
-    subtitle: '平板模式三态、底栏样式与排序、滚动显隐、预测性返回手势',
+    subtitle: '平板模式三态、底栏样式与排序、底栏头像、滚动显隐、预测性返回手势',
     keywords: [
       'bj',
       'dh',
@@ -151,6 +151,7 @@ const List<SettingsSearchEntry> settingsSearchIndex = [
       '顶栏',
       '滚动',
       '手势',
+      '头像',
     ],
     onOpen: openSettingsLayout,
   ),
@@ -174,6 +175,13 @@ const List<SettingsSearchEntry> settingsSearchIndex = [
     subtitle: '调整底栏「首页 / 动态 / 消息 / 我的」顺序',
     keywords: ['dl', 'px', 'sx', '底栏', '排序', '顺序', 'tab'],
     onOpen: openSettingsDock,
+  ),
+  SettingsSearchEntry(
+    title: '底栏「我的」显示头像',
+    section: '布局与导航',
+    subtitle: '关闭后底栏「我的」显示默认图标，不显示用户头像',
+    keywords: ['dl', 'tx', 'wd', 'yc', '底栏', '头像', '用户头像', '我的', '不显示', '隐藏', '图标'],
+    onOpen: openSettingsLayout,
   ),
   SettingsSearchEntry(
     title: '自动隐藏顶栏与底栏',

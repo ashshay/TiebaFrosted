@@ -2,7 +2,7 @@ name: tieba_frosted
 description: "TiebaFrosted — 贴吧客户端，MD Glass 设计体系（Prism 液态玻璃 × Material 3 Expressive），Flutter 实现。"
 publish_to: 'none'
 
-version: 2.1.0+2046
+version: 2.1.1+2047
 
 environment:
   sdk: ^3.10.0
@@ -25,6 +25,7 @@ dependencies:
   path: ^1.9.0
   crypto: ^3.0.6
   webview_flutter: ^4.10.0
+  webview_flutter_android: ^4.10.0
   image_picker: ^1.1.2
   video_player: ^2.9.2
   package_info_plus: ^8.1.0
@@ -71,7 +72,7 @@ msix_config:
   display_name: TiebaFrosted
   publisher_display_name: ashshay
   identity_name: com.tiebafrosted.app
-  msix_version: 2.1.0.0
+  msix_version: 2.1.1.0
   logo_path: build/icon/app_icon_1024.png
   capabilities: internetClient
   languages: zh-cn

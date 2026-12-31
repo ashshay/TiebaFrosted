@@ -6,6 +6,9 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import '../../data/settings.dart';
+import 'common.dart';
+
 /// 分段胶囊滑块在任意瞬时位置 / 形变下的纯函数几何结果。
 ///
 /// 独立抽取便于单元测试验证：中间项切换保留真实欠阻尼过冲，两端项触壁过冲
@@ -448,14 +451,22 @@ class _FrostedSegmentedControlState<T> extends State<FrostedSegmentedControl<T>>
     final colorScheme = context.colorScheme;
     final count = widget.segments.length;
     final baseStyle = AppTextStyle.subheadline.of(context);
-    final glassOn = widget.glass && LiquidGlassScope.of(context);
+    final cfg = readFrostedGlassConfig(context);
+    final useLiquidGlass =
+        widget.glass &&
+        LiquidGlassScope.of(context) &&
+        cfg.blurEffects &&
+        cfg.liquidGlass != LiquidGlassLevel.off;
+    final glassOn = widget.glass && cfg.blurEffects && LiquidGlassScope.of(context);
     final trackFill = context.raisedSurfaceLevel.colorOf(colorScheme);
 
     final track = Container(
       height: FrostedSegmentedControl.height,
       padding: const EdgeInsets.all(FrostedSegmentedControl.inset),
       decoration: ShapeDecoration(
-        color: glassOn
+        color: useLiquidGlass
+            ? const Color(0x00000000)
+            : glassOn
             ? trackFill.withValues(
                 alpha: colorScheme.brightness == Brightness.dark ? 0.50 : 0.55,
               )
@@ -535,6 +546,13 @@ class _FrostedSegmentedControlState<T> extends State<FrostedSegmentedControl<T>>
       ),
     );
 
+    if (useLiquidGlass) {
+      return LiquidGlass(
+        style: buildFrostedLiquidGlassStyle(colorScheme, cfg),
+        borderRadius: BorderRadius.circular(FrostedSegmentedControl.height / 2),
+        child: track,
+      );
+    }
     if (!glassOn) return track;
     return ClipRSuperellipse(
       borderRadius: BorderRadius.circular(FrostedSegmentedControl.height / 2),

@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import 'common.dart';
 import 'remote_image.dart';
 
 /// 折叠头顶栏按钮定义。
@@ -348,16 +349,22 @@ class _ProfileHeaderView extends StatelessWidget {
                 ),
               ),
             ),
-          Positioned(
-            left: 0,
-            right: 0,
-            top: 0,
-            height: barBottom,
-            child: ColoredBox(
-              color: surface.withValues(alpha: m.barFill),
-              child: const SizedBox.expand(),
+          if (m.barFill > 0.01)
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              height: barBottom,
+              child: context.isM3
+                  ? ColoredBox(
+                      color: surface.withValues(alpha: m.barFill),
+                      child: const SizedBox.expand(),
+                    )
+                  : LiquidGlassFade(
+                      opacity: AlwaysStoppedAnimation(m.barFill),
+                      child: const FrostedGlassBar(child: SizedBox.expand()),
+                    ),
             ),
-          ),
           if (m.barFill > 0)
             Positioned(
               left: 0,

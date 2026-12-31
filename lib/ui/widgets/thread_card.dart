@@ -362,6 +362,13 @@ class ThreadCard extends StatelessWidget {
                       ? 16 / 10
                       : 16 / 9,
                   durationSeconds: thread.video!.duration,
+                  autoPlay: false,
+                  onOpenFullscreen: () => openVideoPlayer(
+                    context,
+                    videoUrl: thread.video!.videoUrl,
+                    title: thread.displayTitle,
+                    initialFullscreen: true,
+                  ),
                   onOpenDetail: onTap,
                 ),
               ),

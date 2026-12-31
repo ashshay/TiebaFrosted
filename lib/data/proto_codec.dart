@@ -750,7 +750,7 @@ abstract final class TiebaProtoCodec {
     w.writeUint32(2, 0, emitZero: true); // tag_code
     w.writeUint32(3, 0, emitZero: true); // need_tags
     w.writeUint32(4, loadType);
-    w.writeUint32(5, 15); // page_thread_count
+    w.writeUint32(5, 30); // page_thread_count（部分版本服务端仍会自行限流）
     w.writeUint32(6, page); // pn
     w.writeUint32(7, 0, emitZero: true); // sug_count
     w.writeInt32(8, device.screenWidth);

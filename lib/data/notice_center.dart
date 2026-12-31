@@ -365,6 +365,24 @@ class NoticeCenter extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 清除全部通知记录并标为已读（保留已读集合，避免下次刷新把旧通知重新报成未读）。
+  void clearAll() {
+    if (_items.isEmpty && unreadCount == 0) {
+      onClearSystemNotices?.call();
+      return;
+    }
+    final ids = [for (final item in _items) item.id];
+    if (ids.isNotEmpty) {
+      _seen.addAll(ids);
+      _rememberSeen(ids);
+    }
+    _items = const [];
+    _error = null;
+    _persist();
+    onClearSystemNotices?.call();
+    notifyListeners();
+  }
+
   void _merge(
     Map<String, NoticeItem> into,
     NoticePage? page,

@@ -147,39 +147,34 @@ class _DraftsPageState extends State<DraftsPage> {
             icon: const GlyphIcon(FrostedGlyphs.delete, size: 19),
           ),
       ],
-      body: Padding(
-        padding: EdgeInsets.only(top: pageTopInset(context)),
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
-              child: FrostedSegmentedControl<int>(
-                value: _filter,
-                onChanged: (v) => setState(() => _filter = v),
-                segments: const [
-                  (0, '全部'),
-                  (1, '发帖'),
-                  (2, '回帖'),
-                  (3, '私信'),
-                ],
-              ),
-            ),
-            Expanded(
-              child: _loading
-                  ? const FrostedLoading()
-                  : visible.isEmpty
-                  ? FrostedEmpty(
-                      title: _items.isEmpty ? '草稿箱是空的' : '该分类下暂无草稿',
-                      message: '发帖、回帖或私信输入一半退出时会自动保存在这里',
-                      icon: FrostedGlyphs.draft,
-                    )
-                  : ListView.separated(
-                      padding: EdgeInsets.fromLTRB(
-                        14,
-                        4,
-                        14,
-                        MediaQuery.paddingOf(context).bottom + 24,
-                      ),
+      body: FrostedFloatingTabBody(
+        tabHeight: FrostedSegmentedControl.height,
+        tabBar: FrostedSegmentedControl<int>(
+          value: _filter,
+          glass: true,
+          onChanged: (v) => setState(() => _filter = v),
+          segments: const [
+            (0, '全部'),
+            (1, '发帖'),
+            (2, '回帖'),
+            (3, '私信'),
+          ],
+        ),
+        bodyBuilder: (context, topInset) => _loading
+            ? const FrostedLoading()
+            : visible.isEmpty
+            ? FrostedEmpty(
+                title: _items.isEmpty ? '草稿箱是空的' : '该分类下暂无草稿',
+                message: '发帖、回帖或私信输入一半退出时会自动保存在这里',
+                icon: FrostedGlyphs.draft,
+              )
+            : ListView.separated(
+                padding: EdgeInsets.fromLTRB(
+                  14,
+                  topInset,
+                  14,
+                  MediaQuery.paddingOf(context).bottom + 24,
+                ),
                       itemCount: visible.length,
                       separatorBuilder: (_, _) => const SizedBox(height: 8),
                       itemBuilder: (context, idx) {
@@ -249,9 +244,6 @@ class _DraftsPageState extends State<DraftsPage> {
                         );
                       },
                     ),
-            ),
-          ],
-        ),
       ),
     );
   }

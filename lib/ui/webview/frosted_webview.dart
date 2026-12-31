@@ -2,10 +2,28 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart' as iaw;
+import 'package:prism_ui/prism_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../../core/links.dart';
 import '../../core/platform.dart';
+import '../../data/native_channels.dart';
+
+/// WebView 加载错误摘要（跨 Android / iOS / Windows 统一语义）。
+class FrostedWebError {
+  const FrostedWebError({
+    required this.message,
+    this.isMainFrame = true,
+    this.errorCode,
+    this.url,
+  });
+
+  final String message;
+  final bool isMainFrame;
+  final int? errorCode;
+  final String? url;
+}
 
 /// WebView 回调集合（两个实现共用一套语义）。
 class FrostedWebCallbacks {
@@ -14,6 +32,7 @@ class FrostedWebCallbacks {
     this.onPageFinished,
     this.onUrlChanged,
     this.onTitleChanged,
+    this.onError,
     this.interceptNavigation,
   });
 
@@ -27,6 +46,9 @@ class FrostedWebCallbacks {
   final ValueChanged<String>? onUrlChanged;
 
   final ValueChanged<String>? onTitleChanged;
+
+  /// 资源加载、HTTP 或证书校验错误。
+  final ValueChanged<FrostedWebError>? onError;
 
   /// 返回 true 表示拦下这次导航（含主框架跳转以及子框架里的自定义 App 协议拉起）。
   final bool Function(String url, bool isMainFrame)? interceptNavigation;
@@ -59,6 +81,17 @@ abstract class FrostedWebView {
 /// Android / iOS：`webview_flutter`。
 class _MobileWebView implements FrostedWebView {
   _MobileWebView(this.callbacks) {
+    final cached = NativeChannels.isHarmonyOrHuaweiCached;
+    _useHybridComposition = ValueNotifier<bool?>(cached);
+    if (cached == null) {
+      unawaited(
+        NativeChannels.isHarmonyOrHuawei().then((isHarmony) {
+          if (_useHybridComposition.value == null) {
+            _useHybridComposition.value = isHarmony;
+          }
+        }),
+      );
+    }
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setNavigationDelegate(
@@ -66,9 +99,55 @@ class _MobileWebView implements FrostedWebView {
           onProgress: (percent) => callbacks.onProgress?.call(percent),
           onUrlChange: (change) {
             final url = change.url;
-            if (url != null && url.isNotEmpty) callbacks.onUrlChanged?.call(url);
+            if (url != null && url.isNotEmpty) {
+              _lastRequestedUrl = url;
+              callbacks.onUrlChanged?.call(url);
+            }
           },
           onPageFinished: (url) => callbacks.onPageFinished?.call(url),
+          onWebResourceError: (error) {
+            callbacks.onError?.call(
+              FrostedWebError(
+                message: error.description.trim().isNotEmpty
+                    ? error.description.trim()
+                    : '网页加载失败（错误码 ${error.errorCode}）',
+                isMainFrame: error.isForMainFrame ?? true,
+                errorCode: error.errorCode,
+                url: error.url,
+              ),
+            );
+          },
+          onHttpError: (error) {
+            final status = error.response?.statusCode;
+            if (status == null || status < 400) return;
+            final reqUri = error.request?.uri;
+            final lastUri = _lastRequestedUrl == null
+                ? null
+                : Uri.tryParse(_lastRequestedUrl!);
+            final isLikelyMain =
+                reqUri != null &&
+                lastUri != null &&
+                reqUri.host == lastUri.host &&
+                reqUri.path == lastUri.path;
+            callbacks.onError?.call(
+              FrostedWebError(
+                message: '服务器返回异常（HTTP $status）',
+                isMainFrame: isLikelyMain,
+                errorCode: status,
+                url: reqUri?.toString(),
+              ),
+            );
+          },
+          onSslAuthError: (request) {
+            unawaited(request.cancel());
+            callbacks.onError?.call(
+              const FrostedWebError(
+                message: 'HTTPS 证书校验失败，请检查系统时间或网络代理',
+                isMainFrame: true,
+                errorCode: -1,
+              ),
+            );
+          },
           onNavigationRequest: (request) {
             // 非 http(s) 自定义 App 协议（如网盘通过隐藏 iframe 拉起 bdnetdisk://）
             // 即使发生在子框架也要交给拦截器，否则 WebView 会静默失败或覆盖整页。
@@ -82,6 +161,9 @@ class _MobileWebView implements FrostedWebView {
                     false)) {
               return NavigationDecision.prevent;
             }
+            if (request.isMainFrame) {
+              _lastRequestedUrl = request.url;
+            }
             return NavigationDecision.navigate;
           },
         ),
@@ -90,12 +172,50 @@ class _MobileWebView implements FrostedWebView {
 
   final FrostedWebCallbacks callbacks;
   late final WebViewController _controller;
+  late final ValueNotifier<bool?> _useHybridComposition;
+  String? _lastRequestedUrl;
+  Color? _lastBackgroundColor;
+
+  void _syncBackgroundColor(BuildContext context) {
+    final bg = Theme.of(context).scaffoldBackgroundColor.withValues(alpha: 1.0);
+    if (_lastBackgroundColor == bg) return;
+    _lastBackgroundColor = bg;
+    unawaited(_controller.setBackgroundColor(bg));
+  }
+
+  Widget _buildView(bool useHybrid) {
+    if (useHybrid && WebViewPlatform.instance is AndroidWebViewPlatform) {
+      return WebViewWidget.fromPlatformCreationParams(
+        params: AndroidWebViewWidgetCreationParams(
+          controller: _controller.platform,
+          displayWithHybridComposition: true,
+        ),
+      );
+    }
+    return WebViewWidget(controller: _controller);
+  }
 
   @override
-  Widget build(BuildContext context) => WebViewWidget(controller: _controller);
+  Widget build(BuildContext context) {
+    _syncBackgroundColor(context);
+    final resolved = _useHybridComposition.value;
+    if (resolved != null) return _buildView(resolved);
+    // 鸿蒙/华为设备冷启动首次进入时先等探测结果再建 PlatformView，
+    // 避免先挂载 SurfaceTexture 模式再销毁重建。
+    return ValueListenableBuilder<bool?>(
+      valueListenable: _useHybridComposition,
+      builder: (_, value, _) {
+        if (value == null) return const SizedBox.expand();
+        return _buildView(value);
+      },
+    );
+  }
 
   @override
-  Future<void> load(String url) => _controller.loadRequest(Uri.parse(url));
+  Future<void> load(String url) {
+    _lastRequestedUrl = url;
+    return _controller.loadRequest(Uri.parse(url));
+  }
 
   @override
   Future<void> reload() => _controller.reload();
@@ -144,6 +264,29 @@ class _DesktopWebView implements FrostedWebView {
         if (title != null && title.trim().isNotEmpty) {
           callbacks.onTitleChanged?.call(title.trim());
         }
+      },
+      onReceivedError: (_, request, error) {
+        callbacks.onError?.call(
+          FrostedWebError(
+            message: error.description.trim().isNotEmpty
+                ? error.description.trim()
+                : '网页加载失败',
+            isMainFrame: request.isForMainFrame ?? true,
+            url: request.url.toString(),
+          ),
+        );
+      },
+      onReceivedHttpError: (_, request, response) {
+        final status = response.statusCode;
+        if (status == null || status < 400) return;
+        callbacks.onError?.call(
+          FrostedWebError(
+            message: '服务器返回异常（HTTP $status）',
+            isMainFrame: request.isForMainFrame ?? false,
+            errorCode: status,
+            url: request.url.toString(),
+          ),
+        );
       },
       shouldOverrideUrlLoading: (_, action) async {
         final url = action.request.url?.toString() ?? '';

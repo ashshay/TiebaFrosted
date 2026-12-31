@@ -6,8 +6,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tieba_frosted/data/models.dart';
 import 'package:tieba_frosted/data/settings.dart';
 import 'package:tieba_frosted/ui/localizations.dart';
+import 'package:tieba_frosted/ui/pages/video_page.dart';
 import 'package:tieba_frosted/ui/widgets/inline_video.dart';
 import 'package:tieba_frosted/ui/widgets/thread_card.dart';
+import 'package:video_player/video_player.dart';
 
 class _FakeInlineHandle implements InlineVideoHandle {
   _FakeInlineHandle(this.url, this.log);
@@ -181,7 +183,101 @@ void main() {
     expect(resolveInlineVideoUrl('not a url'), isEmpty);
   });
 
-  testWidgets('可见时默认静音自动播放，点画面暂停/继续且不误触外层卡片，静音/详情按钮独立', (tester) async {
+  test('resolveVideoUrlCandidates 与 buildVideoPlaybackPlans 优先 HTTPS 且鸿蒙优先 platformView', () {
+    expect(
+      resolveVideoUrlCandidates('http://tb-video.bdstatic.com/a.mp4'),
+      [
+        'https://tb-video.bdstatic.com/a.mp4',
+        'http://tb-video.bdstatic.com/a.mp4',
+      ],
+    );
+    expect(
+      resolveVideoUrlCandidates('https://tb-video.bdstatic.com/a.mp4'),
+      ['https://tb-video.bdstatic.com/a.mp4'],
+    );
+    final harmonyPlans = buildVideoPlaybackPlans(
+      'http://tb-video.bdstatic.com/a.mp4',
+      isAndroid: true,
+      preferPlatformView: true,
+    );
+    expect(harmonyPlans.map((p) => (p.url, p.viewType)).toList(), [
+      ('https://tb-video.bdstatic.com/a.mp4', VideoViewType.platformView),
+      ('https://tb-video.bdstatic.com/a.mp4', VideoViewType.textureView),
+      ('http://tb-video.bdstatic.com/a.mp4', VideoViewType.platformView),
+      ('http://tb-video.bdstatic.com/a.mp4', VideoViewType.textureView),
+    ]);
+    final androidPlans = buildVideoPlaybackPlans(
+      'https://tb-video.bdstatic.com/a.mp4',
+      isAndroid: true,
+      preferPlatformView: false,
+    );
+    expect(androidPlans.map((p) => (p.url, p.viewType)).toList(), [
+      ('https://tb-video.bdstatic.com/a.mp4', VideoViewType.textureView),
+      ('https://tb-video.bdstatic.com/a.mp4', VideoViewType.platformView),
+    ]);
+    final desktopPlans = buildVideoPlaybackPlans(
+      'http://tb-video.bdstatic.com/a.mp4',
+      isAndroid: false,
+      preferPlatformView: true,
+    );
+    expect(desktopPlans, hasLength(2));
+    expect(desktopPlans.first.url, 'https://tb-video.bdstatic.com/a.mp4');
+    expect(desktopPlans.last.url, 'http://tb-video.bdstatic.com/a.mp4');
+  });
+
+  testWidgets('InlineVideo 默认暂停不自动创建播放器，点击后才初始化播放', (tester) async {
+    tester.view.physicalSize = const Size(400, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final handles = <_FakeInlineHandle>[];
+    final coordinator = InlineVideoPlaybackCoordinator();
+    var fullscreenCalls = 0;
+    var detailCalls = 0;
+
+    await tester.pumpWidget(
+      material.MaterialApp(
+        home: material.Scaffold(
+          body: SizedBox(
+            width: 320,
+            child: InlineVideo(
+              url: 'https://v.example/default-paused.mp4',
+              durationSeconds: 30,
+              coordinator: coordinator,
+              handleFactory: (u) {
+                final handle = _FakeInlineHandle(u, []);
+                handles.add(handle);
+                return handle;
+              },
+              onOpenFullscreen: () => fullscreenCalls++,
+              onOpenDetail: () => detailCalls++,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+
+    expect(handles, isEmpty, reason: '默认暂停时不提前创建播放器');
+    expect(find.text('0:30'), findsOneWidget);
+    expect(coordinator.activeOwner, isNull);
+
+    await tester.tap(find.byKey(const ValueKey('inline-video-surface')));
+    await tester.pump();
+    await tester.pump();
+    expect(handles, hasLength(1));
+    expect(handles.first.isPlaying, isTrue);
+
+    await tester.tap(find.byKey(const ValueKey('inline-video-open')));
+    await tester.pump();
+    await tester.pump();
+    expect(fullscreenCalls, 1, reason: '放大按钮应直接触发全屏播放');
+    expect(detailCalls, 0, reason: '放大按钮不应跳转进帖子详情');
+    expect(handles.first.disposed, isTrue);
+  });
+
+  testWidgets('autoPlay=true 可见时默认静音自动播放，点画面暂停/继续且不误触外层卡片，静音/详情按钮独立', (tester) async {
     tester.view.physicalSize = const Size(400, 700);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -206,6 +302,7 @@ void main() {
                 child: InlineVideo(
                   url: url,
                   durationSeconds: 65,
+                  autoPlay: true,
                   coordinator: coordinator,
                   handleFactory: (u) {
                     final handle = _FakeInlineHandle(u, log);
@@ -285,6 +382,7 @@ void main() {
             children: [
               InlineVideo(
                 url: url,
+                autoPlay: true,
                 coordinator: coordinator,
                 handleFactory: (u) {
                   final handle = _FakeInlineHandle(u, log);
@@ -339,6 +437,7 @@ void main() {
 
     Widget card(String url) => InlineVideo(
       url: url,
+      autoPlay: true,
       coordinator: coordinator,
       handleFactory: (u) {
         final handle = _FakeInlineHandle(u, log);
@@ -416,6 +515,7 @@ void main() {
         home: material.Scaffold(
           body: InlineVideo(
             url: url,
+            autoPlay: true,
             coordinator: coordinator,
             handleFactory: (u) {
               final handle = _FakeInlineHandle(u, []);
@@ -468,6 +568,7 @@ void main() {
                 TickerMode(enabled: value, child: child!),
             child: InlineVideo(
               url: url,
+              autoPlay: true,
               coordinator: coordinator,
               handleFactory: (u) {
                 final handle = _FakeInlineHandle(u, []);
@@ -501,7 +602,7 @@ void main() {
     expect(handles.last.isPlaying, isTrue);
     expect(handles.last.volume, 0);
   });
-  testWidgets('ThreadCard 视频预览内联自动播放，点画面只切播放不误跳转，点标题与详情按钮正常进入', (tester) async {
+  testWidgets('ThreadCard 视频预览默认暂停，点画面播放/暂停不误跳转，点放大直接打开全屏播放页', (tester) async {
     final handles = <String, _FakeInlineHandle>{};
     final log = <String>[];
     InlineVideo.debugHandleFactory = (url) {
@@ -519,18 +620,21 @@ void main() {
     );
 
     expect(find.byType(InlineVideo), findsOneWidget);
-    final handle = handles['https://v.example/card.mp4']!;
-    expect(handle.isPlaying, isTrue, reason: '卡片可见时内联自动播放');
-    expect(handle.volume, 0, reason: '自动播放默认静音');
+    expect(handles, isEmpty, reason: '信息流视频默认暂停，不自动初始化播放器');
 
+    // 点画面：开始播放，不误进帖子详情。
+    await tester.tap(find.byKey(const ValueKey('inline-video-surface')));
+    await tester.pump();
+    await tester.pump();
+    final handle = handles['https://v.example/card.mp4']!;
+    expect(handle.isPlaying, isTrue);
+    expect(handle.volume, 0);
+    expect(opened, 0, reason: '点击视频画面不应误进帖子');
+
+    // 再点画面：暂停。
     await tester.tap(find.byKey(const ValueKey('inline-video-surface')));
     await tester.pump();
     expect(handle.isPlaying, isFalse);
-    expect(opened, 0, reason: '点击视频画面不应误进帖子');
-
-    await tester.tap(find.byKey(const ValueKey('inline-video-surface')));
-    await tester.pump();
-    expect(handle.isPlaying, isTrue);
     expect(opened, 0);
 
     // 点标题仍进入帖子详情。
@@ -538,15 +642,21 @@ void main() {
     await tester.pump();
     expect(opened, 1);
 
-    // 点视频右下角「进入详情」按钮：先停播释放，再进入帖子。
+    // 点视频右下角放大按钮：先停播释放，再直接打开全屏 VideoPage，不触发帖子跳转。
+    await tester.tap(find.byKey(const ValueKey('inline-video-surface')));
+    await tester.pump();
+    expect(handle.isPlaying, isTrue);
     await tester.tap(find.byKey(const ValueKey('inline-video-open')));
     await tester.pump();
-    await tester.pump();
-    expect(opened, 2);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(opened, 1, reason: '点击放大按钮不应跳进帖子内');
     expect(handle.isPlaying, isFalse);
     expect(handle.disposed, isTrue);
+    final videoPageFinder = find.byType(VideoPage);
+    expect(videoPageFinder, findsOneWidget);
+    expect(tester.widget<VideoPage>(videoPageFinder).initialFullscreen, isTrue);
 
-    // 卡片整体销毁时同样释放（这里已释放的控制器不会被重复创建）。
+    // 卡片整体销毁时不会抛异常。
     await tester.pumpWidget(const material.SizedBox.shrink());
     await tester.pump();
     expect(handle.disposed, isTrue);
@@ -587,6 +697,7 @@ void main() {
             width: 320,
             child: InlineVideo(
               url: 'https://v.example/missing-plugin.mp4',
+              autoPlay: true,
               coordinator: coordinator,
               onOpenDetail: () => opened++,
             ),

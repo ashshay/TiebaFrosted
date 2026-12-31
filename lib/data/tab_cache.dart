@@ -397,6 +397,22 @@ class TabSnapshotCache {
     });
   }
 
+  /// 清除指定账号的「回复我 / 赞我 / @提到」三个通知分栏快照。
+  Future<void> clearNotifications(String accountKey) async {
+    for (final slot in const ['msg_reply', 'msg_like', 'msg_at']) {
+      final key = _key(accountKey, slot);
+      _mem.remove(key);
+      _writeQueues.remove(key);
+      final file = await _fileForKey(key);
+      if (file == null) continue;
+      try {
+        if (await file.exists()) await file.delete();
+      } on Object {
+        // 忽略单文件清理失败
+      }
+    }
+  }
+
   // ---- 通知：按 uid / 帖子补全结果的长期缓存 ----
   //
   // 和上面几个「一屏快照」不同，这里存的是**跨刷新可复用**的补全结果：

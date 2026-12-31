@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui' show Color;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tieba_frosted/data/oksign_controller.dart';
 import 'package:tieba_frosted/data/oksign_notifier.dart';
 
 /// 记账用的通知替身：把画出去的每一帧按顺序收起来。
@@ -182,6 +184,94 @@ void main() {
       );
 
       expect(recorder.counts, ['1/2', '']);
+    });
+
+    test('多账号切换时相同贴吧总数不会被单调去重丢掉', () async {
+      final recorder = _Recorder();
+      final notifier = OkSignNotifier(sink: recorder.sink);
+
+      await notifier.report(
+        OkSignProgress.step(
+          headline: '全部签到 [1/2]',
+          current: 3,
+          total: 5,
+          forum: '账号A · 吧3',
+        ),
+      );
+      await notifier.report(
+        OkSignProgress.step(
+          headline: '全部签到 [2/2]',
+          current: 1,
+          total: 5,
+          forum: '账号B · 吧1',
+        ),
+      );
+      await notifier.report(
+        OkSignProgress.step(
+          headline: '全部签到 [2/2]',
+          current: 1,
+          total: 5,
+          forum: '账号B · 重复',
+        ),
+      );
+
+      expect(recorder.titles, ['全部签到 [1/2] 3/5', '全部签到 [2/2] 1/5']);
+    });
+  });
+
+  group('OkSignController 与 Android 前台服务接线', () {
+    test('并发锁与多账号进度状态同步', () {
+      final ctrl = OkSignController();
+      expect(ctrl.tryStart(allAccounts: true, accountCount: 2), isTrue);
+      expect(ctrl.tryStart(allAccounts: false), isFalse);
+      expect(ctrl.headline, '全部签到 [1/2]');
+      expect(ctrl.progress, isNull);
+
+      ctrl.update(
+        accountIndex: 2,
+        accountCount: 2,
+        accountName: '小号',
+        current: 2,
+        total: 4,
+        forum: '测试吧',
+        status: '签到中...',
+      );
+      expect(ctrl.headline, '全部签到 [2/2]');
+      expect(ctrl.progress, closeTo(0.5, 1e-9));
+      expect(ctrl.summaryLine, '全部签到 [2/2] · 小号 · 2/4 · 测试吧');
+
+      ctrl.finish('共 2 个账号：成功 4');
+      expect(ctrl.running, isFalse);
+      expect(ctrl.lastSummary, '共 2 个账号：成功 4');
+      expect(ctrl.tryStart(allAccounts: false), isTrue);
+      ctrl.finish('完成');
+    });
+
+    test('AndroidManifest 与 MainActivity 已接入 OkSignForegroundService', () {
+      final manifest = File('android/app/src/main/AndroidManifest.xml')
+          .readAsStringSync();
+      expect(manifest, contains('android.permission.FOREGROUND_SERVICE'));
+      expect(
+        manifest,
+        contains('android.permission.FOREGROUND_SERVICE_DATA_SYNC'),
+      );
+      expect(manifest, contains('.OkSignForegroundService'));
+      expect(manifest, contains('android:foregroundServiceType="dataSync"'));
+
+      final service = File(
+        'android/app/src/main/kotlin/com/tiebafrosted/app/OkSignForegroundService.kt',
+      ).readAsStringSync();
+      expect(service, contains('FOREGROUND_SERVICE_TYPE_DATA_SYNC'));
+      expect(service, contains('FOREGROUND_SERVICE_IMMEDIATE'));
+      expect(service, contains('tieba_frosted_oksign'));
+
+      final main = File(
+        'android/app/src/main/kotlin/com/tiebafrosted/app/MainActivity.kt',
+      ).readAsStringSync();
+      expect(main, contains('frosted/oksign'));
+      expect(main, contains('OkSignForegroundService.start'));
+      expect(main, contains('OkSignForegroundService.update'));
+      expect(main, contains('OkSignForegroundService.stop'));
     });
   });
 }

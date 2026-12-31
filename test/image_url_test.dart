@@ -114,6 +114,86 @@ void main() {
         'https://x/origin.gif',
       );
     });
+
+    test('识别贴吧线上 .jpg 壳动图（w%3D1920%3Bq%3D100）并避开 g%3D0 静态首帧', () {
+      const gifBigPic =
+          'https://tiebapic.baidu.com/forum/w%3D980%3Bq%3D80%3Bg%3D0/sign=aaa/hash.jpg?tbpicau=1';
+      const gifDynamicPic =
+          'https://tiebapic.baidu.com/forum/wh%3D960%2C551%3Bq%3D80%3Bg%3D0/sign=bbb/hash.jpg?tbpicau=1';
+      const gifSrcPic =
+          'https://tiebapic.baidu.com/forum/w%3D1920%3Bq%3D100/sign=ccc/hash.jpg?tbpicau=1';
+      const gifOriginPic =
+          'https://tiebapic.baidu.com/forum/pic/item/hash.jpg?tbpicau=1';
+      const gifDecodedSrc =
+          'https://tiebapic.baidu.com/forum/w=1920;q=100/sign=ccc/hash.jpg';
+
+      expect(isTiebaStaticFirstFrameUrl(gifBigPic), isTrue);
+      expect(isTiebaStaticFirstFrameUrl(gifDynamicPic), isTrue);
+      expect(isTiebaStaticFirstFrameUrl(gifSrcPic), isFalse);
+      expect(isLikelyTiebaAnimatedUrl(gifSrcPic), isTrue);
+      expect(isLikelyTiebaAnimatedUrl(gifDecodedSrc), isTrue);
+      expect(isLikelyTiebaAnimatedUrl(gifBigPic), isFalse);
+      expect(
+        isLikelyTiebaAnimatedUrl(
+          'https://tiebapic.baidu.com/forum/w%3D1920%3Bq%3D100%3Bg%3D0/sign=x/h.jpg',
+        ),
+        isFalse,
+      );
+      expect(
+        isLikelyTiebaAnimatedUrl(
+          'https://tiebapic.baidu.com/forum/w%3D960%3Bq%3D100/sign=ddd/static.jpg',
+        ),
+        isFalse,
+      );
+
+      // Media 下发顺序 [bigPic, srcPic, dynamicPic, originPic]：选中 w=1920;q=100，原图保留 pic/item
+      final display = pickImageUrl([
+        gifBigPic,
+        gifSrcPic,
+        gifDynamicPic,
+        gifOriginPic,
+      ]);
+      expect(display, gifSrcPic);
+      expect(
+        matchAnimatedOrigin(
+          display: display,
+          origin: gifOriginPic,
+          candidates: const [gifDynamicPic, gifOriginPic, gifBigPic, gifSrcPic],
+        ),
+        gifOriginPic,
+      );
+      // originPic 缺失退回 g%3D0 的 bigPic 时，原图必须跟着落回真动图地址
+      expect(
+        matchAnimatedOrigin(
+          display: display,
+          origin: gifBigPic,
+          candidates: const [gifDynamicPic, gifBigPic, gifSrcPic],
+        ),
+        gifSrcPic,
+      );
+
+      // 普通静态图：bigPic 带 g%3D0 但 srcPic 只是 w%3D960%3Bq%3D100，必须保留缩略图不放大流量
+      const staticBigPic =
+          'https://tiebapic.baidu.com/forum/w%3D980%3Bq%3D80%3Bg%3D0/sign=e/static.jpg';
+      const staticSrcPic =
+          'https://tiebapic.baidu.com/forum/w%3D960%3Bq%3D100/sign=f/static.jpg';
+      const staticOriginPic =
+          'https://tiebapic.baidu.com/forum/pic/item/static.jpg';
+      expect(
+        pickImageUrl([staticBigPic, staticSrcPic, staticBigPic, staticOriginPic]),
+        staticBigPic,
+      );
+      // PbContent 下发：cdnSrcActive 无 g=0 却是静态 JPEG，bigCdnSrc(w=1920;q=100) 必须胜出
+      expect(
+        pickImageUrl([
+          'https://tiebapic.baidu.com/forum/w%3D720%3Bq%3D60/sign=act/hash.jpg',
+          gifBigPic,
+          gifSrcPic,
+          gifOriginPic,
+        ]),
+        gifSrcPic,
+      );
+    });
   });
 
   group('isAnimatedImageBytes', () {

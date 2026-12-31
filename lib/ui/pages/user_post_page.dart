@@ -168,66 +168,62 @@ class _UserPostPageState extends State<UserPostPage> {
     final scheme = context.colorScheme;
     return FrostedPage(
       title: widget.title,
-      body: Padding(
-        padding: EdgeInsets.only(top: pageTopInset(context)),
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
-              child: FrostedSegmentedControl<bool>(
-                value: _isThread,
-                onChanged: (v) {
-                  if (v == _isThread) return;
-                  setState(() {
-                    _isThread = v;
-                    _items = [];
-                    _hidePost = false;
-                    _hasMore = true;
-                  });
-                  unawaited(_load(refresh: true));
-                },
-                segments: const [
-                  (true, '主题帖'),
-                  (false, '回复'),
-                ],
-              ),
-            ),
-            Expanded(
-              child: FrostedRefresh(
-                onRefresh: () => _load(refresh: true),
-                child: _loading && _items.isEmpty
-                    ? const FrostedLoading(label: '加载中...')
-                    : _error != null && _items.isEmpty
-                        ? FrostedEmpty(
-                            title: '加载失败',
-                            message: _error,
-                            icon: FrostedGlyphs.comment,
-                            action: FilledButton(
-                              onPressed: () => _load(refresh: true),
-                              child: const Text('重试'),
-                            ),
-                          )
-                        : _items.isEmpty
-                            ? FrostedEmpty(
-                                title: _hidePost
-                                    ? (_isThread ? '对方已隐藏主题帖' : '对方已隐藏回复')
-                                    : (_isThread ? '暂无主题帖' : '暂无回复'),
-                                message: _hidePost
-                                    ? '该用户开启了隐私设置，暂不支持查看'
-                                    : null,
-                                icon: FrostedGlyphs.comment,
-                              )
-                            : ListView.separated(
-                                controller: _scroll,
-                                scrollCacheExtent:
-                                    const ScrollCacheExtent.pixels(600),
-                                padding: EdgeInsets.fromLTRB(
-                                  14,
-                                  4,
-                                  14,
-                                  MediaQuery.paddingOf(context).bottom + 24,
-                                ),
-                                itemCount:
+      body: FrostedFloatingTabBody(
+        tabHeight: FrostedSegmentedControl.height,
+        tabBar: FrostedSegmentedControl<bool>(
+          value: _isThread,
+          glass: true,
+          onChanged: (v) {
+            if (v == _isThread) return;
+            setState(() {
+              _isThread = v;
+              _items = [];
+              _hidePost = false;
+              _hasMore = true;
+            });
+            unawaited(_load(refresh: true));
+          },
+          segments: const [
+            (true, '主题帖'),
+            (false, '回复'),
+          ],
+        ),
+        bodyBuilder: (context, topInset) => FrostedRefresh(
+          topInset: topInset,
+          onRefresh: () => _load(refresh: true),
+          child: _loading && _items.isEmpty
+              ? const FrostedLoading(label: '加载中...')
+              : _error != null && _items.isEmpty
+                  ? FrostedEmpty(
+                      title: '加载失败',
+                      message: _error,
+                      icon: FrostedGlyphs.comment,
+                      action: FilledButton(
+                        onPressed: () => _load(refresh: true),
+                        child: const Text('重试'),
+                      ),
+                    )
+                  : _items.isEmpty
+                      ? FrostedEmpty(
+                          title: _hidePost
+                              ? (_isThread ? '对方已隐藏主题帖' : '对方已隐藏回复')
+                              : (_isThread ? '暂无主题帖' : '暂无回复'),
+                          message: _hidePost
+                              ? '该用户开启了隐私设置，暂不支持查看'
+                              : null,
+                          icon: FrostedGlyphs.comment,
+                        )
+                      : ListView.separated(
+                          controller: _scroll,
+                          scrollCacheExtent:
+                              const ScrollCacheExtent.pixels(600),
+                          padding: EdgeInsets.fromLTRB(
+                            14,
+                            topInset,
+                            14,
+                            MediaQuery.paddingOf(context).bottom + 24,
+                          ),
+                          itemCount:
                                     _items.length + (_loadingMore ? 1 : 0),
                                 separatorBuilder: (_, _) =>
                                     const SizedBox(height: 10),
@@ -364,9 +360,6 @@ class _UserPostPageState extends State<UserPostPage> {
                                   );
                                 },
                               ),
-              ),
-            ),
-          ],
         ),
       ),
     );

@@ -486,7 +486,7 @@ class _SubPostsPageState extends State<SubPostsPage> {
       // 「隐藏回帖功能」时整条输入栏收起，楼中楼只看不写。
       foot: hideReplyComposer
           ? null
-          : FrostedBlurBar(
+          : FrostedGlassBar(
               isBottomBar: true,
               child: Padding(
                 padding: EdgeInsets.fromLTRB(14, 8, 14, bottom + 8),

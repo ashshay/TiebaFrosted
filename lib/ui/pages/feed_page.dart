@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 
 import '../../data/feed_merge.dart';
 import '../../data/models.dart';
+import '../../data/oksign_controller.dart';
 import '../../data/repo.dart';
 import '../../data/settings.dart';
 import '../../data/store.dart';
@@ -732,13 +733,34 @@ class _FeedPageState extends State<FeedPage> with WidgetsBindingObserver {
             ),
           ),
           if (isLoggedIn)
-            PressScale(
-              scale: 0.92,
-              child: IconButton(
-                onPressed: () => runOneClickOkSign(context),
-                tooltip: '一键签到',
-                icon: const GlyphIcon(FrostedGlyphs.calendarCheck, size: 20),
-              ),
+            ListenableBuilder(
+              listenable: okSignController,
+              builder: (context, _) {
+                final running = okSignController.running;
+                final accountCount = context.select<FrostedStore, int>(
+                  (s) => s.accounts.where((a) => a.bduss.isNotEmpty).length,
+                );
+                return PressScale(
+                  scale: 0.92,
+                  child: GestureDetector(
+                    onLongPress: accountCount > 1
+                        ? () => unawaited(showOkSignModeSheet(context))
+                        : null,
+                    child: IconButton(
+                      onPressed: () => runOneClickOkSign(context),
+                      tooltip: running
+                          ? okSignController.summaryLine
+                          : '一键签到',
+                      icon: running
+                          ? const ActivityIndicator(size: 18)
+                          : const GlyphIcon(
+                              FrostedGlyphs.calendarCheck,
+                              size: 20,
+                            ),
+                    ),
+                  ),
+                );
+              },
             ),
           PressScale(
             scale: 0.92,

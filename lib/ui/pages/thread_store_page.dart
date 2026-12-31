@@ -293,7 +293,8 @@ class _ThreadStorePageState extends State<ThreadStorePage> {
               ),
             ],
       foot: _selecting
-          ? FrostedBlurBar(
+          ? FrostedGlassBar(
+              isBottomBar: true,
               child: Padding(
                 padding: EdgeInsets.fromLTRB(
                   14,

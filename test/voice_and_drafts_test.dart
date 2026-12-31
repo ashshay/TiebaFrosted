@@ -9,6 +9,7 @@ import 'package:tieba_frosted/data/local_db.dart';
 import 'package:tieba_frosted/data/settings.dart';
 import 'package:tieba_frosted/data/voice_player.dart';
 import 'package:tieba_frosted/ui/pages/drafts_page.dart';
+import 'package:tieba_frosted/ui/widgets/segmented_capsule.dart';
 import 'package:tieba_frosted/ui/theme.dart';
 import 'package:tieba_frosted/ui/widgets/voice_bubble.dart';
 
@@ -250,7 +251,12 @@ void main() {
       expect(find.text('显卡吧 · 新帖标题'), findsOneWidget);
       expect(find.text('回帖草稿内容'), findsOneWidget);
 
-      await tester.tap(find.text('发帖').first);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(FrostedSegmentedControl<int>),
+          matching: find.text('发帖'),
+        ),
+      );
       await tester.pump();
       expect(find.text('显卡吧 · 新帖标题'), findsOneWidget);
       expect(find.text('回帖草稿内容'), findsNothing);

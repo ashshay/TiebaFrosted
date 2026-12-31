@@ -213,8 +213,8 @@ class FrostedUpdater extends ChangeNotifier {
   static const _notifiedKey = 'update_notified_version';
 
   /// 没有平台插件时的回退版本，与 `pubspec.yaml` 的 `version:` 保持一致。
-  static const fallbackDisplayVersion = '2.1.0';
-  static const fallbackBuildNumber = '2046';
+  static const fallbackDisplayVersion = '2.1.1';
+  static const fallbackBuildNumber = '2047';
   static String _displayVersion = fallbackDisplayVersion;
   static String _buildNumber = fallbackBuildNumber;
   static bool _installedVersionLoaded = false;

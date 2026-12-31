@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -12,6 +13,7 @@ import '../../data/media_saver.dart';
 import '../../data/native_channels.dart';
 import '../widgets/common.dart';
 import '../widgets/glyphs.dart';
+import '../widgets/inline_video.dart';
 import '../widgets/press_scale.dart';
 import '../widgets/profile_header.dart';
 import '../widgets/video_seek_bar.dart';
@@ -41,10 +43,14 @@ class VideoPage extends StatefulWidget {
     super.key,
     required this.videoUrl,
     this.title = '视频播放',
+    this.initialFullscreen = false,
   });
 
   final String videoUrl;
   final String title;
+
+  /// 进入页面即切入沉浸全屏（信息流放大按钮直达全屏播放）。
+  final bool initialFullscreen;
 
   @override
   State<VideoPage> createState() => _VideoPageState();
@@ -69,6 +75,10 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
   double _rate = 1.0;
   double? _boostRate;
   Timer? _hideTimer;
+  List<VideoPlaybackPlan> _plans = const [];
+  int _planIndex = 0;
+  bool _retryingPlan = false;
+  int _initGen = 0;
 
   // 画面横向滑动快进预览
   Duration? _gestureSeekBase;
@@ -89,6 +99,14 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (widget.initialFullscreen) {
+      _fullscreen = true;
+      if (!frostedIsDesktop) {
+        unawaited(
+          SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky),
+        );
+      }
+    }
     unawaited(_init());
     unawaited(_initPip());
   }
@@ -149,36 +167,129 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
     }
   }
 
+  void _disposeControllerUnawaited(VideoPlayerController ctrl) {
+    unawaited(() async {
+      try {
+        await ctrl.dispose();
+      } on Object {
+        // 忽略：插件不可用或已经释放。
+      }
+    }());
+  }
+
   Future<void> _init() async {
-    try {
-      final ctrl = VideoPlayerController.networkUrl(
-        Uri.parse(_resolvedUrl),
-        httpHeaders: const {
-          'User-Agent': 'bdtb for Android 12.64.1.1',
-          'Referer': 'https://tieba.baidu.com/',
-        },
-      );
-      _controller = ctrl;
-      await ctrl.initialize();
-      ctrl.addListener(_onUpdate);
-      await ctrl.play();
-      if (!mounted) return;
-      setState(() => _loading = false);
-      _syncScreenAwake();
-      _armAutoHide();
-    } on Object catch (e) {
-      if (mounted) {
+    final gen = ++_initGen;
+    final isHarmony = Platform.isAndroid
+        ? await NativeChannels.isHarmonyOrHuawei()
+        : false;
+    if (!mounted || gen != _initGen) return;
+    _plans = buildVideoPlaybackPlans(
+      widget.videoUrl,
+      isAndroid: Platform.isAndroid,
+      preferPlatformView: isHarmony,
+    );
+    if (_plans.isEmpty) {
+      setState(() {
+        _error = '视频地址无效';
+        _loading = false;
+      });
+      _setScreenAwake(false);
+      return;
+    }
+    await _tryInitFrom(0, gen);
+  }
+
+  Future<void> _tryInitFrom(int startIndex, int gen) async {
+    Object? lastError;
+    for (var i = startIndex; i < _plans.length; i++) {
+      if (!mounted || gen != _initGen) return;
+      _planIndex = i;
+      final ctrl = createTiebaVideoController(_plans[i]);
+      try {
+        await ctrl.initialize();
+        if (!mounted || gen != _initGen) {
+          _disposeControllerUnawaited(ctrl);
+          return;
+        }
+        _controller = ctrl;
+        ctrl.addListener(_onUpdate);
+        if (_muted) await ctrl.setVolume(0.0);
+        if ((_rate - 1.0).abs() >= 0.01) await ctrl.setPlaybackSpeed(_rate);
+        await ctrl.play();
+        if (!mounted || gen != _initGen) return;
+        if (ctrl.value.hasError) {
+          lastError = ctrl.value.errorDescription ?? '视频播放失败';
+          ctrl.removeListener(_onUpdate);
+          _controller = null;
+          _disposeControllerUnawaited(ctrl);
+          continue;
+        }
+        if (widget.initialFullscreen &&
+            _fullscreen &&
+            !frostedIsDesktop &&
+            ctrl.value.aspectRatio >= 1.0) {
+          unawaited(
+            SystemChrome.setPreferredOrientations(const [
+              DeviceOrientation.landscapeLeft,
+              DeviceOrientation.landscapeRight,
+            ]),
+          );
+        }
         setState(() {
-          _error = cleanError(e);
           _loading = false;
+          _error = null;
         });
-        _setScreenAwake(false);
+        _syncScreenAwake();
+        _armAutoHide();
+        return;
+      } on Object catch (e) {
+        lastError = e;
+        ctrl.removeListener(_onUpdate);
+        if (identical(_controller, ctrl)) _controller = null;
+        _disposeControllerUnawaited(ctrl);
+        if (e is MissingPluginException || e is UnimplementedError) {
+          break;
+        }
       }
     }
+    if (!mounted || gen != _initGen) return;
+    setState(() {
+      _error = cleanError(lastError ?? StateError('视频暂时无法播放'));
+      _loading = false;
+    });
+    _setScreenAwake(false);
   }
 
   void _onUpdate() {
     if (!mounted) return;
+    final ctrl = _controller;
+    if (ctrl != null && ctrl.value.hasError && !_retryingPlan) {
+      final nextIndex = _planIndex + 1;
+      if (nextIndex < _plans.length) {
+        _retryingPlan = true;
+        final failed = ctrl;
+        final gen = _initGen;
+        failed.removeListener(_onUpdate);
+        _controller = null;
+        _disposeControllerUnawaited(failed);
+        setState(() {
+          _loading = true;
+          _error = null;
+        });
+        unawaited(
+          _tryInitFrom(nextIndex, gen).whenComplete(() {
+            _retryingPlan = false;
+          }),
+        );
+        return;
+      }
+      setState(() {
+        _error = ctrl.value.errorDescription ?? '视频播放失败';
+        _loading = false;
+      });
+      _setScreenAwake(false);
+      return;
+    }
     setState(() {});
     _syncScreenAwake();
   }
@@ -302,6 +413,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _initGen++;
     WidgetsBinding.instance.removeObserver(this);
     _hideTimer?.cancel();
     _pipSub?.cancel();
@@ -483,14 +595,13 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
                       message: _error,
                       icon: FrostedGlyphs.play,
                     ),
-                    if (frostedIsDesktop)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 16),
-                        child: FilledButton(
-                          onPressed: () => unawaited(_openExternally()),
-                          child: const Text('用系统播放器打开'),
-                        ),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 16),
+                      child: FilledButton(
+                        onPressed: () => unawaited(_openExternally()),
+                        child: const Text('用系统播放器打开'),
                       ),
+                    ),
                   ],
                 )
               else

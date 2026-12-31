@@ -31,9 +31,10 @@ class SearchForumPage extends StatelessWidget {
 }
 
 class SearchForumView extends StatefulWidget {
-  const SearchForumView({super.key, required this.keyword});
+  const SearchForumView({super.key, required this.keyword, this.topInset = 4});
 
   final String keyword;
+  final double topInset;
 
   @override
   State<SearchForumView> createState() => _SearchForumViewState();
@@ -95,7 +96,7 @@ class _SearchForumViewState extends State<SearchForumView> {
       slivers: [
         if (_exact != null)
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(14, 4, 14, 0),
+            padding: EdgeInsets.fromLTRB(14, widget.topInset, 14, 0),
             sliver: SliverToBoxAdapter(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -122,7 +123,12 @@ class _SearchForumViewState extends State<SearchForumView> {
           ),
         if (_fuzzy.isNotEmpty) ...[
           SliverPadding(
-            padding: EdgeInsets.fromLTRB(14, _exact == null ? 4 : 0, 14, 0),
+            padding: EdgeInsets.fromLTRB(
+              14,
+              _exact == null ? widget.topInset : 0,
+              14,
+              0,
+            ),
             sliver: const SliverToBoxAdapter(
               child: FrostedSectionTitle('相关贴吧'),
             ),

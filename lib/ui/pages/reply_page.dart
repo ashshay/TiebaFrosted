@@ -367,7 +367,7 @@ class _ReplyPageState extends State<ReplyPage>
       foot: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          FrostedBlurBar(
+          FrostedGlassBar(
             isBottomBar: true,
             child: Padding(
               padding: EdgeInsets.fromLTRB(

@@ -48,6 +48,25 @@ final class TiebaMediaSaver: NSObject {
       }
       saveVideo(atPath: path, result: result)
 
+    case "compressImage":
+      guard let path = args["path"] as? String, !path.isEmpty else {
+        result(nil)
+        return
+      }
+      let saveOrigin = args["saveOrigin"] as? Bool ?? false
+      let defaultLimit = saveOrigin ? 10 * 1024 * 1024 : 5 * 1024 * 1024
+      let maxBytes = max(1024, args["maxBytes"] as? Int ?? defaultLimit)
+      DispatchQueue.global(qos: .userInitiated).async {
+        let compressed = self.compressImageForUpload(
+          atPath: path,
+          saveOrigin: saveOrigin,
+          maxBytes: maxBytes
+        )
+        DispatchQueue.main.async {
+          result(compressed)
+        }
+      }
+
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -137,6 +156,97 @@ final class TiebaMediaSaver: NSObject {
   ) {
     DispatchQueue.main.async {
       result(FlutterError(code: code, message: message, details: nil))
+    }
+  }
+
+  private func compressImageForUpload(
+    atPath path: String,
+    saveOrigin: Bool,
+    maxBytes: Int
+  ) -> [String: Any]? {
+    let url = URL(fileURLWithPath: path)
+    guard let data = try? Data(contentsOf: url), !data.isEmpty else {
+      return nil
+    }
+    if isGifData(data) { return nil }
+    if saveOrigin && data.count <= maxBytes { return nil }
+    guard let image = UIImage(data: data) else { return nil }
+
+    var working = normalizeOrientation(image)
+    var jpeg = working.jpegData(compressionQuality: 0.95)
+    if let current = jpeg, current.count > maxBytes {
+      let maxEdge = max(working.size.width, working.size.height)
+      if maxEdge > 1080 {
+        let scale = 1080.0 / maxEdge
+        let newSize = CGSize(
+          width: max(1, (working.size.width * scale).rounded()),
+          height: max(1, (working.size.height * scale).rounded())
+        )
+        working = resize(working, to: newSize)
+        jpeg = working.jpegData(compressionQuality: 0.95)
+      }
+      for quality in [CGFloat(0.85), CGFloat(0.75), CGFloat(0.65)] {
+        if let current = jpeg, current.count <= maxBytes { break }
+        jpeg = working.jpegData(compressionQuality: quality)
+      }
+    }
+    guard let finalData = jpeg, !finalData.isEmpty else { return nil }
+
+    let uploadDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("upload", isDirectory: true)
+    try? FileManager.default.createDirectory(
+      at: uploadDir,
+      withIntermediateDirectories: true
+    )
+    let cutoff = Date().addingTimeInterval(-10 * 60)
+    if let entries = try? FileManager.default.contentsOfDirectory(
+      at: uploadDir,
+      includingPropertiesForKeys: [.contentModificationDateKey]
+    ) {
+      for entry in entries {
+        if let date = (try? entry.resourceValues(forKeys: [.contentModificationDateKey]))?
+          .contentModificationDate,
+          date < cutoff
+        {
+          try? FileManager.default.removeItem(at: entry)
+        }
+      }
+    }
+    let outURL = uploadDir.appendingPathComponent("upload_\(UUID().uuidString).jpg")
+    do {
+      try finalData.write(to: outURL, options: .atomic)
+    } catch {
+      return nil
+    }
+    let outW = max(1, Int((working.size.width * working.scale).rounded()))
+    let outH = max(1, Int((working.size.height * working.scale).rounded()))
+    return [
+      "path": outURL.path,
+      "width": outW,
+      "height": outH,
+      "size": finalData.count,
+    ]
+  }
+
+  private func isGifData(_ data: Data) -> Bool {
+    guard data.count >= 6 else { return false }
+    let bytes = [UInt8](data.prefix(6))
+    return bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46 &&
+      bytes[3] == 0x38 && (bytes[4] == 0x37 || bytes[4] == 0x39) &&
+      bytes[5] == 0x61
+  }
+
+  private func normalizeOrientation(_ image: UIImage) -> UIImage {
+    if image.imageOrientation == .up { return image }
+    return resize(image, to: image.size)
+  }
+
+  private func resize(_ image: UIImage, to size: CGSize) -> UIImage {
+    let format = UIGraphicsImageRendererFormat.default()
+    format.scale = 1.0
+    format.opaque = true
+    return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+      image.draw(in: CGRect(origin: .zero, size: size))
     }
   }
 

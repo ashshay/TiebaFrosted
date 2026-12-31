@@ -146,45 +146,51 @@ class _SearchPageState extends State<SearchPage> {
           ],
         ),
       ),
-      body: Padding(
-        padding: EdgeInsets.only(top: pageTopInset(context)),
-        child: _submitted.isEmpty
-            ? _buildDiscovery(context, scheme)
-            : Column(
-                children: [
-                  if (!inForum)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
-                      child: FrostedSegmentedControl<int>(
-                        value: _tab,
-                        onChanged: (v) => setState(() => _tab = v),
-                        segments: const [
-                          (0, '贴吧'),
-                          (1, '帖子'),
-                          (2, '吧友'),
-                        ],
-                      ),
-                    ),
-                  Expanded(
-                    child: switch (_tab) {
-                      0 => SearchForumView(
-                          key: ValueKey('sf-$_submitted'),
-                          keyword: _submitted,
-                        ),
-                      1 => SearchThreadView(
-                          key: ValueKey('st-$_submitted-${widget.forumName ?? ""}'),
-                          keyword: _submitted,
-                          forumName: widget.forumName,
-                        ),
-                      _ => SearchUserView(
-                          key: ValueKey('su-$_submitted'),
-                          keyword: _submitted,
-                        ),
-                    },
-                  ),
+      body: _submitted.isEmpty
+          ? Padding(
+              padding: EdgeInsets.only(top: pageTopInset(context)),
+              child: _buildDiscovery(context, scheme),
+            )
+          : inForum
+          ? Padding(
+              padding: EdgeInsets.only(top: pageTopInset(context)),
+              child: SearchThreadView(
+                key: ValueKey('st-$_submitted-${widget.forumName ?? ""}'),
+                keyword: _submitted,
+                forumName: widget.forumName,
+              ),
+            )
+          : FrostedFloatingTabBody(
+              tabHeight: FrostedSegmentedControl.height,
+              tabBar: FrostedSegmentedControl<int>(
+                value: _tab,
+                glass: true,
+                onChanged: (v) => setState(() => _tab = v),
+                segments: const [
+                  (0, '贴吧'),
+                  (1, '帖子'),
+                  (2, '吧友'),
                 ],
               ),
-      ),
+              bodyBuilder: (context, topInset) => switch (_tab) {
+                0 => SearchForumView(
+                  key: ValueKey('sf-$_submitted'),
+                  keyword: _submitted,
+                  topInset: topInset,
+                ),
+                1 => SearchThreadView(
+                  key: ValueKey('st-$_submitted-${widget.forumName ?? ""}'),
+                  keyword: _submitted,
+                  forumName: widget.forumName,
+                  topInset: topInset,
+                ),
+                _ => SearchUserView(
+                  key: ValueKey('su-$_submitted'),
+                  keyword: _submitted,
+                  topInset: topInset,
+                ),
+              },
+            ),
     );
   }
 

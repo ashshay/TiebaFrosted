@@ -31,9 +31,10 @@ class SearchUserPage extends StatelessWidget {
 }
 
 class SearchUserView extends StatefulWidget {
-  const SearchUserView({super.key, required this.keyword});
+  const SearchUserView({super.key, required this.keyword, this.topInset = 4});
 
   final String keyword;
+  final double topInset;
 
   @override
   State<SearchUserView> createState() => _SearchUserViewState();
@@ -92,7 +93,7 @@ class _SearchUserViewState extends State<SearchUserView> {
     return ListView.separated(
       padding: EdgeInsets.fromLTRB(
         14,
-        4,
+        widget.topInset,
         14,
         MediaQuery.paddingOf(context).bottom + 24,
       ),

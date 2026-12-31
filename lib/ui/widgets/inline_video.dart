@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/rendering.dart' show RenderAbstractViewport, RenderBox;
 import 'package:flutter/services.dart' show MissingPluginException;
@@ -7,6 +8,7 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:video_player/video_player.dart';
 
+import '../../data/native_channels.dart';
 import 'glyphs.dart';
 import 'remote_image.dart';
 
@@ -52,84 +54,207 @@ typedef InlineVideoHandleFactory = InlineVideoHandle Function(String url);
 InlineVideoHandle _defaultInlineVideoHandleFactory(String url) =>
     _VideoPlayerInlineHandle(url);
 
+/// 单个播放尝试计划：地址 + Android 渲染视图类型。
+typedef VideoPlaybackPlan = ({String url, VideoViewType viewType});
+
+/// 返回视频播放候选地址列表：补全 `//` 协议相对地址，过滤非 http(s) 地址；
+/// 对明文 `http://` 链接优先尝试 `https://` 并保留原 `http://` 作为兜底。
+List<String> resolveVideoUrlCandidates(String raw) {
+  final normalized = resolveInlineVideoUrl(raw);
+  if (normalized.isEmpty) return const [];
+  final uri = Uri.tryParse(normalized);
+  if (uri == null) return const [];
+  if (uri.scheme == 'http') {
+    final https = uri.replace(scheme: 'https').toString();
+    return [https, normalized];
+  }
+  return [normalized];
+}
+
+/// 生成按平台与机型定制的视频播放回退计划：
+/// - 鸿蒙/华为/荣耀 Android 设备优先走 `platformView`（避开麒麟硬解与
+///   Impeller `SurfaceProducer`/`ImageReader` 缓冲区冲突），失败再回退 `textureView`；
+/// - 其它 Android 设备优先 `textureView`，失败自动回退 `platformView`；
+/// - 非 Android 平台仅按候选地址依次尝试默认视图类型。
+List<VideoPlaybackPlan> buildVideoPlaybackPlans(
+  String rawUrl, {
+  required bool isAndroid,
+  required bool preferPlatformView,
+}) {
+  final candidates = resolveVideoUrlCandidates(rawUrl);
+  if (candidates.isEmpty) return const [];
+  if (!isAndroid) {
+    return [
+      for (final url in candidates)
+        (url: url, viewType: VideoViewType.textureView),
+    ];
+  }
+  final firstView = preferPlatformView
+      ? VideoViewType.platformView
+      : VideoViewType.textureView;
+  final altView = preferPlatformView
+      ? VideoViewType.textureView
+      : VideoViewType.platformView;
+  return [
+    for (final url in candidates) ...[
+      (url: url, viewType: firstView),
+      (url: url, viewType: altView),
+    ],
+  ];
+}
+
+/// 创建单个贴吧视频控制器（统一请求头与视图类型）。
+VideoPlayerController createTiebaVideoController(VideoPlaybackPlan plan) {
+  return VideoPlayerController.networkUrl(
+    Uri.parse(plan.url),
+    httpHeaders: inlineVideoHeaders,
+    viewType: plan.viewType,
+  );
+}
+
 class _VideoPlayerInlineHandle implements InlineVideoHandle {
-  _VideoPlayerInlineHandle(String url)
-    : _controller = VideoPlayerController.networkUrl(
-        Uri.parse(url),
-        httpHeaders: inlineVideoHeaders,
-      );
+  _VideoPlayerInlineHandle(this._url);
 
-  final VideoPlayerController _controller;
+  final String _url;
+  VideoPlayerController? _controller;
+  final List<VoidCallback> _listeners = [];
   bool _initializeSucceeded = false;
+  bool _disposed = false;
 
-  @override
-  Future<void> initialize() async {
-    await _controller.initialize();
-    _initializeSucceeded = true;
+  void _attachListeners(VideoPlayerController ctrl) {
+    for (final listener in List<VoidCallback>.of(_listeners)) {
+      ctrl.addListener(listener);
+    }
+  }
+
+  void _detachListeners(VideoPlayerController ctrl) {
+    for (final listener in List<VoidCallback>.of(_listeners)) {
+      ctrl.removeListener(listener);
+    }
+  }
+
+  void _disposeUnawaited(VideoPlayerController ctrl) {
+    unawaited(() async {
+      try {
+        await ctrl.dispose();
+      } on Object {
+        // 忽略：插件不可用或已经释放。
+      }
+    }());
   }
 
   @override
-  Future<void> play() => _controller.play();
+  Future<void> initialize() async {
+    final isHarmony = Platform.isAndroid
+        ? await NativeChannels.isHarmonyOrHuawei()
+        : false;
+    final plans = buildVideoPlaybackPlans(
+      _url,
+      isAndroid: Platform.isAndroid,
+      preferPlatformView: isHarmony,
+    );
+    if (plans.isEmpty) {
+      throw StateError('视频地址无效');
+    }
+    Object? lastError;
+    for (final plan in plans) {
+      if (_disposed) return;
+      final ctrl = createTiebaVideoController(plan);
+      try {
+        await ctrl.initialize();
+        if (_disposed) {
+          _disposeUnawaited(ctrl);
+          return;
+        }
+        _controller = ctrl;
+        _initializeSucceeded = true;
+        _attachListeners(ctrl);
+        return;
+      } on Object catch (e) {
+        lastError = e;
+        _disposeUnawaited(ctrl);
+        if (e is MissingPluginException || e is UnimplementedError) {
+          rethrow;
+        }
+      }
+    }
+    throw lastError ?? StateError('视频初始化失败');
+  }
 
   @override
-  Future<void> pause() => _controller.pause();
+  Future<void> play() async => await _controller?.play();
 
   @override
-  Future<void> setVolume(double volume) => _controller.setVolume(volume);
+  Future<void> pause() async => await _controller?.pause();
 
   @override
-  Future<void> seekTo(Duration position) => _controller.seekTo(position);
+  Future<void> setVolume(double volume) async =>
+      await _controller?.setVolume(volume);
+
+  @override
+  Future<void> seekTo(Duration position) async =>
+      await _controller?.seekTo(position);
 
   @override
   Future<void> dispose() async {
+    _disposed = true;
+    final ctrl = _controller;
+    _controller = null;
+    if (ctrl == null) {
+      _listeners.clear();
+      return;
+    }
+    _detachListeners(ctrl);
+    _listeners.clear();
     // 插件缺失时 initialize() 可能在 platform 创建 player 之前就抛错，
     // 此时 VideoPlayerController 内部的 _creatingCompleter 永远不会完成，
     // 直接 await dispose() 会挂住；失败路径改为不等待地清理，保证卸载不卡住。
     if (!_initializeSucceeded) {
-      unawaited(() async {
-        try {
-          await _controller.dispose();
-        } on Object {
-          // 忽略：插件不可用或已经释放。
-        }
-      }());
+      _disposeUnawaited(ctrl);
       return;
     }
     try {
-      await _controller.dispose();
+      await ctrl.dispose();
     } on Object {
       // 忽略：播放器可能已被底层释放。
     }
   }
 
   @override
-  void addListener(VoidCallback listener) => _controller.addListener(listener);
+  void addListener(VoidCallback listener) {
+    _listeners.add(listener);
+    _controller?.addListener(listener);
+  }
 
   @override
-  void removeListener(VoidCallback listener) =>
-      _controller.removeListener(listener);
+  void removeListener(VoidCallback listener) {
+    _listeners.remove(listener);
+    _controller?.removeListener(listener);
+  }
 
   @override
-  bool get isInitialized => _controller.value.isInitialized;
+  bool get isInitialized => _controller?.value.isInitialized ?? false;
 
   @override
-  bool get isPlaying => _controller.value.isPlaying;
+  bool get isPlaying => _controller?.value.isPlaying ?? false;
 
   @override
-  bool get hasError => _controller.value.hasError;
+  bool get hasError => _controller?.value.hasError ?? false;
 
   @override
-  String? get errorDescription => _controller.value.errorDescription;
+  String? get errorDescription => _controller?.value.errorDescription;
 
   @override
-  Duration get position => _controller.value.position;
+  Duration get position => _controller?.value.position ?? Duration.zero;
 
   @override
-  Duration get duration => _controller.value.duration;
+  Duration get duration => _controller?.value.duration ?? Duration.zero;
 
   @override
   Widget buildView() {
-    final value = _controller.value;
+    final ctrl = _controller;
+    if (ctrl == null) return const SizedBox.shrink();
+    final value = ctrl.value;
     if (!value.isInitialized ||
         value.size.width <= 0 ||
         value.size.height <= 0) {
@@ -141,7 +266,7 @@ class _VideoPlayerInlineHandle implements InlineVideoHandle {
       child: SizedBox(
         width: value.size.width,
         height: value.size.height,
-        child: VideoPlayer(_controller),
+        child: VideoPlayer(ctrl),
       ),
     );
   }
@@ -184,10 +309,10 @@ class InlineVideoPlaybackCoordinator {
 
 /// 信息流卡片里的内联视频预览。
 ///
-/// - 默认静音，进入视口且被 TickerMode/Visibility/当前路由允许时自动播放；
+/// - 默认暂停并显示封面，点击画面后才初始化并播放；
 /// - 滚动离屏、切到后台、离开路由或销毁时暂停并释放控制器；
-/// - 点击画面切换播放/暂停，不触发外层卡片跳转；右上/右下按钮独立处理静音与进入详情；
-/// - 插件缺失或初始化失败时退回封面，点击走 [onOpenDetail]，不会抛异常。
+/// - 点击画面切换播放/暂停，不触发外层卡片跳转；右下放大按钮直接全屏播放；
+/// - 插件缺失或初始化失败时退回封面，不会抛异常。
 class InlineVideo extends StatefulWidget {
   const InlineVideo({
     super.key,
@@ -196,7 +321,8 @@ class InlineVideo extends StatefulWidget {
     this.aspectRatio = 16 / 9,
     this.durationSeconds = 0,
     this.muted = true,
-    this.autoPlay = true,
+    this.autoPlay = false,
+    this.onOpenFullscreen,
     this.onOpenDetail,
     this.handleFactory,
     this.coordinator,
@@ -208,6 +334,9 @@ class InlineVideo extends StatefulWidget {
   final int durationSeconds;
   final bool muted;
   final bool autoPlay;
+
+  /// 点击右下角放大按钮时回调（直接打开全屏播放页，而不是跳进帖子）。
+  final VoidCallback? onOpenFullscreen;
   final VoidCallback? onOpenDetail;
   final InlineVideoHandleFactory? handleFactory;
   final InlineVideoPlaybackCoordinator? coordinator;
@@ -561,9 +690,10 @@ class _InlineVideoState extends State<InlineVideo> with WidgetsBindingObserver {
 
   void _onTapVideo() {
     if (_error != null) {
-      if (widget.onOpenDetail != null) {
+      final fallback = widget.onOpenFullscreen ?? widget.onOpenDetail;
+      if (fallback != null) {
         Haptics.selectionClick();
-        widget.onOpenDetail!();
+        fallback();
       } else {
         setState(() => _error = null);
         _userPaused = false;
@@ -576,7 +706,7 @@ class _InlineVideoState extends State<InlineVideo> with WidgetsBindingObserver {
       return;
     }
     if (resolveInlineVideoUrl(widget.url).isEmpty) {
-      widget.onOpenDetail?.call();
+      (widget.onOpenFullscreen ?? widget.onOpenDetail)?.call();
       return;
     }
     Haptics.selectionClick();
@@ -604,10 +734,17 @@ class _InlineVideoState extends State<InlineVideo> with WidgetsBindingObserver {
     unawaited(_applyVolume());
   }
 
-  void _openDetail() {
+  Future<void> _openFullscreen() async {
     Haptics.selectionClick();
-    unawaited(_pauseAndRelease());
-    widget.onOpenDetail?.call();
+    // 先释放内联解码器（带超时保护），避免鸿蒙/华为等硬解实例受限机型上
+    // 全屏播放器与内联播放器同时抢占 MediaCodec 导致无法播放。
+    await _pauseAndRelease().timeout(
+      const Duration(milliseconds: 250),
+      onTimeout: () {},
+    );
+    if (!mounted) return;
+    final callback = widget.onOpenFullscreen ?? widget.onOpenDetail;
+    callback?.call();
   }
 
   String _describeError(Object error) {
@@ -745,13 +882,14 @@ class _InlineVideoState extends State<InlineVideo> with WidgetsBindingObserver {
                           : FrostedGlyphs.volumeOn,
                       onTap: _toggleMute,
                     ),
-                    if (widget.onOpenDetail != null) ...[
+                    if (widget.onOpenFullscreen != null ||
+                        widget.onOpenDetail != null) ...[
                       const SizedBox(width: 6),
                       _InlineVideoButton(
                         key: const ValueKey('inline-video-open'),
-                        label: '进入详情',
+                        label: widget.onOpenFullscreen != null ? '全屏播放' : '进入详情',
                         glyph: FrostedGlyphs.fullscreen,
-                        onTap: _openDetail,
+                        onTap: () => unawaited(_openFullscreen()),
                       ),
                     ],
                   ],

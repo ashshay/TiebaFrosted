@@ -10,8 +10,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.graphics.Rect
 import android.media.AudioManager
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -39,6 +43,7 @@ class MainActivity : FlutterActivity() {
     private val shareChannel = "frosted/share"
     private val officialChannel = "frosted/official"
     private val schedulerChannel = "frosted/scheduler"
+    private val okSignChannel = "frosted/oksign"
     private val screenChannel = "frosted/screen"
     private val systemChannel = "frosted/system"
     private val deepLinkChannel = "frosted/deeplink"
@@ -204,6 +209,25 @@ class MainActivity : FlutterActivity() {
                         }
                         saveToGallery(result) { insertVideo(File(path), name, mime) }
                     }
+                    "compressImage" -> {
+                        val path = call.argument<String>("path").orEmpty()
+                        val saveOrigin = call.argument<Boolean>("saveOrigin") ?: false
+                        val maxBytes = (call.argument<Number>("maxBytes")?.toLong()
+                            ?: if (saveOrigin) 10L * 1024 * 1024 else 5L * 1024 * 1024)
+                            .coerceAtLeast(1024L)
+                        if (path.isEmpty()) {
+                            result.success(null)
+                            return@setMethodCallHandler
+                        }
+                        Thread {
+                            val compressed = try {
+                                compressImageForUpload(File(path), saveOrigin, maxBytes)
+                            } catch (_: Throwable) {
+                                null
+                            }
+                            runOnUiThread { result.success(compressed) }
+                        }.start()
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -286,6 +310,52 @@ class MainActivity : FlutterActivity() {
                             )
                         )
                     }
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, okSignChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "start" -> {
+                        val title = call.argument<String>("title").orEmpty()
+                        val body = call.argument<String>("body").orEmpty()
+                        val current = call.argument<Int>("current") ?: 0
+                        val total = call.argument<Int>("total") ?: 0
+                        val indeterminate = call.argument<Boolean>("indeterminate") ?: (total <= 0)
+                        val accent = call.argument<Number>("accent")?.toInt()
+                        result.success(
+                            OkSignForegroundService.start(
+                                applicationContext,
+                                title = title,
+                                body = body,
+                                current = current,
+                                total = total,
+                                indeterminate = indeterminate,
+                                accent = accent,
+                            )
+                        )
+                    }
+                    "update" -> {
+                        val title = call.argument<String>("title").orEmpty()
+                        val body = call.argument<String>("body").orEmpty()
+                        val current = call.argument<Int>("current") ?: 0
+                        val total = call.argument<Int>("total") ?: 0
+                        val indeterminate = call.argument<Boolean>("indeterminate") ?: (total <= 0)
+                        val accent = call.argument<Number>("accent")?.toInt()
+                        result.success(
+                            OkSignForegroundService.update(
+                                applicationContext,
+                                title = title,
+                                body = body,
+                                current = current,
+                                total = total,
+                                indeterminate = indeterminate,
+                                accent = accent,
+                            )
+                        )
+                    }
+                    "stop" -> result.success(OkSignForegroundService.stop(applicationContext))
                     else -> result.notImplemented()
                 }
             }
@@ -396,6 +466,7 @@ class MainActivity : FlutterActivity() {
                         val key = call.argument<String>("icon") ?: "default"
                         result.success(switchAppIcon(key))
                     }
+                    "isHarmonyOrHuawei" -> result.success(isHarmonyOrHuaweiDevice())
                     else -> result.notImplemented()
                 }
             }
@@ -729,6 +800,125 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun isGifFile(file: File): Boolean {
+        return try {
+            file.inputStream().use { input ->
+                val header = ByteArray(6)
+                if (input.read(header) < 6) return@use false
+                header[0] == 'G'.code.toByte() &&
+                    header[1] == 'I'.code.toByte() &&
+                    header[2] == 'F'.code.toByte() &&
+                    header[3] == '8'.code.toByte() &&
+                    (header[4] == '7'.code.toByte() || header[4] == '9'.code.toByte()) &&
+                    header[5] == 'a'.code.toByte()
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun applyExifRotation(bitmap: Bitmap, path: String): Bitmap {
+        val orientation = try {
+            ExifInterface(path).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL,
+            )
+        } catch (_: Throwable) {
+            ExifInterface.ORIENTATION_NORMAL
+        }
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
+            else -> return bitmap
+        }
+        val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        if (rotated !== bitmap) bitmap.recycle()
+        return rotated
+    }
+
+    private fun encodeJpeg(bitmap: Bitmap, quality: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
+        return out.toByteArray()
+    }
+
+    private fun compressImageForUpload(
+        file: File,
+        saveOrigin: Boolean,
+        maxBytes: Long,
+    ): Map<String, Any>? {
+        if (!file.isFile || file.length() <= 0L) return null
+        if (isGifFile(file)) return null
+        if (saveOrigin && file.length() <= maxBytes) return null
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        var sampleSize = 1
+        val maxEdge = maxOf(bounds.outWidth, bounds.outHeight)
+        while (maxEdge / sampleSize > 4096) {
+            sampleSize *= 2
+        }
+        val decoded = BitmapFactory.decodeFile(
+            file.absolutePath,
+            BitmapFactory.Options().apply { inSampleSize = sampleSize },
+        ) ?: return null
+        var working = applyExifRotation(decoded, file.absolutePath)
+        var bytes = encodeJpeg(working, 95)
+        if (bytes.size.toLong() > maxBytes) {
+            val w = working.width
+            val h = working.height
+            val scale = 1080f / maxOf(w, h).toFloat()
+            if (scale < 1f) {
+                val scaled = Bitmap.createScaledBitmap(
+                    working,
+                    maxOf(1, (w * scale).toInt()),
+                    maxOf(1, (h * scale).toInt()),
+                    true,
+                )
+                if (scaled !== working) {
+                    working.recycle()
+                    working = scaled
+                }
+                bytes = encodeJpeg(working, 95)
+            }
+            for (q in intArrayOf(85, 75, 65)) {
+                if (bytes.size.toLong() <= maxBytes) break
+                bytes = encodeJpeg(working, q)
+            }
+        }
+        val outWidth = working.width
+        val outHeight = working.height
+        working.recycle()
+
+        val uploadDir = File(cacheDir, "upload").apply { mkdirs() }
+        val cutoff = System.currentTimeMillis() - 10 * 60 * 1000L
+        uploadDir.listFiles()?.forEach { old ->
+            if (old.isFile && old.lastModified() < cutoff) old.delete()
+        }
+        val outFile = File(uploadDir, "upload_${System.nanoTime()}.jpg")
+        outFile.writeBytes(bytes)
+        return mapOf(
+            "path" to outFile.absolutePath,
+            "width" to outWidth,
+            "height" to outHeight,
+            "size" to bytes.size,
+        )
+    }
+
     private fun insertImage(bytes: ByteArray, name: String): String {
         val ext = name.substringAfterLast('.', "jpg").lowercase()
         val mime = when (ext) {
@@ -779,6 +969,26 @@ class MainActivity : FlutterActivity() {
             resolver.update(uri, values, null, null)
         }
         return uri.toString()
+    }
+
+    private fun isHarmonyOrHuaweiDevice(): Boolean {
+        val manufacturer = Build.MANUFACTURER.lowercase(Locale.US)
+        val brand = Build.BRAND.lowercase(Locale.US)
+        val display = Build.DISPLAY.lowercase(Locale.US)
+        val tokens = listOf("huawei", "honor", "harmony", "ohos", "emui", "magicos")
+        if (tokens.any { token ->
+                manufacturer.contains(token) || brand.contains(token) || display.contains(token)
+            }
+        ) {
+            return true
+        }
+        return try {
+            val buildEx = Class.forName("com.huawei.system.BuildEx")
+            val osBrand = buildEx.getMethod("getOsBrand").invoke(null)?.toString()
+            osBrand.equals("harmony", ignoreCase = true)
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun isDomesticRom(): Boolean {

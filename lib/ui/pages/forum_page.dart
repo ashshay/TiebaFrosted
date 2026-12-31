@@ -363,11 +363,29 @@ class _ForumPageState extends State<ForumPage> {
 
   /// 下拉刷新、失败重试与右下角按钮共用；上一次没回来时再点直接丢弃，
   /// 否则两次请求会各自入列、把列表刷新成两份游标。
-  Future<void> _refreshCurrent() async {
+  ///
+  /// [scrollToTop] 为 true（右下角悬浮刷新按钮）时自动滚回列表顶部。
+  Future<void> _refreshCurrent({bool scrollToTop = false}) async {
     if (_refreshing) return;
+    if (scrollToTop && _scroll.hasClients && _scroll.offset > 0) {
+      if (context.disableAnimations) {
+        _scroll.jumpTo(0);
+      } else {
+        unawaited(
+          _scroll.animateTo(
+            0,
+            duration: const Duration(milliseconds: 280),
+            curve: Curves.easeOutCubic,
+          ),
+        );
+      }
+    }
     setState(() => _refreshing = true);
     try {
       await _load(key: _section, refresh: true);
+      if (scrollToTop && mounted && _scroll.hasClients && _scroll.offset > 0) {
+        _scroll.jumpTo(0);
+      }
     } finally {
       if (mounted) setState(() => _refreshing = false);
     }
@@ -669,7 +687,9 @@ class _ForumPageState extends State<ForumPage> {
                     children: [
                       _ForumRefreshButton(
                         refreshing: _refreshing || (state?.loading ?? false),
-                        onPressed: _refreshCurrent,
+                        onPressed: () => unawaited(
+                          _refreshCurrent(scrollToTop: true),
+                        ),
                       ),
                       if (composeFab != null) ...[
                         const SizedBox(height: 12),
@@ -823,10 +843,13 @@ class _ForumPageState extends State<ForumPage> {
             SliverPersistentHeader(
               pinned: true,
               delegate: _SectionStripDelegate(
-                fill: SurfaceLevel.page.colorOf(scheme, m3: context.isM3),
+                fill: context.isM3
+                    ? SurfaceLevel.page.colorOf(scheme, m3: true)
+                    : const Color(0x00000000),
                 child: CapsuleTabStrip<String>(
                   tabs: _stripTabs,
                   value: _section,
+                  glass: !context.isM3,
                   onChanged: _switchSection,
                 ),
               ),
@@ -1130,22 +1153,22 @@ class _ForumRefreshButton extends StatelessWidget {
                   Haptics.lightImpact();
                   onPressed();
                 },
-          child: Container(
-            width: size,
-            height: size,
-            alignment: Alignment.center,
-            decoration: ShapeDecoration(
-              color: SurfaceLevel.floatingOf(scheme).colorOf(scheme),
-              shadows: dockShadows(scheme),
-              shape: AppShape.full,
+          child: FrostedGlassPillSurface(
+            borderRadius: BorderRadius.circular(size / 2),
+            shadows: dockShadows(scheme),
+            child: SizedBox(
+              width: size,
+              height: size,
+              child: Center(
+                child: refreshing
+                    ? const ActivityIndicator(size: 18)
+                    : GlyphIcon(
+                        FrostedGlyphs.refresh,
+                        size: 20,
+                        color: scheme.onSurface,
+                      ),
+              ),
             ),
-            child: refreshing
-                ? const ActivityIndicator(size: 18)
-                : GlyphIcon(
-                    FrostedGlyphs.refresh,
-                    size: 20,
-                    color: scheme.onSurface,
-                  ),
           ),
         ),
       ),

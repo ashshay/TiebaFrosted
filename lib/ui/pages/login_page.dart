@@ -39,6 +39,7 @@ class _LoginPageState extends State<LoginPage> {
   /// 防止 onPageFinished 连续触发时并发抓 Cookie。
   bool _capturing = false;
   int _progress = 0;
+  String? _loadError;
 
   @override
   void initState() {
@@ -47,6 +48,10 @@ class _LoginPageState extends State<LoginPage> {
       callbacks: FrostedWebCallbacks(
         onProgress: (percent) {
           if (mounted) setState(() => _progress = percent);
+        },
+        onError: (error) {
+          if (!mounted || !error.isMainFrame) return;
+          setState(() => _loadError = error.message);
         },
         onPageFinished: (url) {
           final page = Uri.tryParse(url);
@@ -63,8 +68,18 @@ class _LoginPageState extends State<LoginPage> {
     unawaited(_load());
   }
 
-  Future<void> _load() async {
-    if (widget.fresh) await NativeChannels.clearCookies();
+  Future<void> _load({bool clearOldCookies = false}) async {
+    if (mounted && _loadError != null) {
+      setState(() => _loadError = null);
+    }
+    if (clearOldCookies || widget.fresh) {
+      // 部分鸿蒙/定制 ROM 的 WebView CookieManager 回调可能迟迟不返回，
+      // 超时后直接放行加载，避免登录页永久卡空白。
+      await NativeChannels.clearCookies().timeout(
+        const Duration(seconds: 3),
+        onTimeout: () {},
+      );
+    }
     if (!mounted) return;
     await _web.load(_loginUrl);
   }
@@ -174,7 +189,76 @@ class _LoginPageState extends State<LoginPage> {
                       children: [
                         if (_progress > 0 && _progress < 100)
                           LinearProgressIndicator(value: _progress / 100.0),
-                        Expanded(child: _web.build(context)),
+                        Expanded(
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              _web.build(context),
+                              if (_loadError != null)
+                                ColoredBox(
+                                  color: SurfaceLevel.page
+                                      .colorOf(scheme)
+                                      .withValues(alpha: 1.0),
+                                  child: Center(
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(20),
+                                      child: FrostedCard(
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              '网页登录加载失败',
+                                              style: AppTextStyle.title3.of(
+                                                context,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 8),
+                                            Text(
+                                              '${_loadError!}\n若在鸿蒙设备上反复出现空白，可先改用「粘贴 Cookie」登录。',
+                                              style: AppTextStyle.footnote
+                                                  .of(context)
+                                                  .copyWith(
+                                                    color:
+                                                        scheme.onSurfaceVariant,
+                                                  ),
+                                            ),
+                                            const SizedBox(height: 14),
+                                            Wrap(
+                                              spacing: 8,
+                                              runSpacing: 8,
+                                              children: [
+                                                FilledButton(
+                                                  onPressed: () =>
+                                                      unawaited(_load()),
+                                                  child: const Text('重试'),
+                                                ),
+                                                TextButton(
+                                                  onPressed: () => setState(
+                                                    () => _mode = 1,
+                                                  ),
+                                                  child: const Text('粘贴 Cookie'),
+                                                ),
+                                                TextButton(
+                                                  onPressed: () => unawaited(
+                                                    NativeChannels.openInBrowser(
+                                                      _loginUrl,
+                                                    ),
+                                                  ),
+                                                  child: const Text('系统浏览器打开'),
+                                                ),
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
                       ],
                     )
                   : ListView(

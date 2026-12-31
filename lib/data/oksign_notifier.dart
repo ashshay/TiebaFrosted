@@ -315,8 +315,10 @@ class OkSignNotifier {
       _shown = progress;
     } else {
       if (shown != null && !shown.indeterminate && !shown.finished) {
-        // 同一轮里只往前走：进度回退和重复帧都不发。
-        if (progress.total == shown.total && progress.current <= shown.current) {
+        // 同一轮且同一分组标题（多账号切到下一账号时会重置 headline）内只往前走。
+        if (progress.headline == shown.headline &&
+            progress.total == shown.total &&
+            progress.current <= shown.current) {
           return;
         }
       }

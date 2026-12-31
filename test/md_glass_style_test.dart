@@ -368,7 +368,7 @@ void main() {
       expect(matchedCardRect.right, closeTo(groupRect.right, 0.5));
     });
 
-    testWidgets('双风格平板侧栏宽 80dp（M3）vs 48dp（Prism）', (tester) async {
+    testWidgets('双风格平板侧栏统一为 76dp 宽并展示顶部快捷区与大圆角方块按钮', (tester) async {
       await _pumpFullApp(
         tester,
         size: const Size(1280, 800),

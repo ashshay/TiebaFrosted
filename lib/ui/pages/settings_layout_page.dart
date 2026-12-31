@@ -102,6 +102,17 @@ class SettingsLayoutPage extends StatelessWidget {
                 trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
                 onPressed: () => openSettingsDock(context),
               ),
+              FrostedListRow(
+                leading: const GlyphIcon(ActionGlyphs.person, size: 20),
+                title: const Text('底栏「我的」显示头像'),
+                subtitle: const Text('关闭后底栏「我的」显示默认图标，不显示用户头像'),
+                trailing: Switch(
+                  value: settings.profileTabAvatar,
+                  onChanged: settings.setProfileTabAvatar,
+                ),
+                onPressed: () =>
+                    settings.setProfileTabAvatar(!settings.profileTabAvatar),
+              ),
             ],
           ),
           const FrostedSectionTitle('滚动显隐'),

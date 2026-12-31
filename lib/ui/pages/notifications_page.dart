@@ -145,6 +145,39 @@ class _NotificationsPageState extends State<NotificationsPage> {
 
   bool get _isDmTab => _tab == _dmTab;
 
+  bool get _hasAnyLoadedNotification =>
+      _states.any((s) => s.items.isNotEmpty);
+
+  Future<void> _clearAllNotifications() async {
+    final ok = await showFrostedConfirm(
+      context,
+      title: '清除全部通知？',
+      message: '将清空已加载的回复、点赞、@提到通知记录，并全部标为已读；不会删除贴吧服务器上的记录，下拉刷新可重新拉取。',
+      confirmText: '清除',
+      destructive: true,
+    );
+    if (ok != true || !mounted) return;
+    final accountKey = _accountKey;
+    setState(() {
+      for (final st in _states) {
+        st.items = [];
+        st.page = 1;
+        st.hasMore = false;
+        st.error = null;
+        st.filled = true;
+        st.loadedOnce = true;
+      }
+    });
+    await TabSnapshotCache.instance.clearNotifications(accountKey);
+    if (!mounted) return;
+    try {
+      context.read<NoticeCenter>().clearAll();
+    } on ProviderNotFoundException {
+      // 独立组件测试可能未挂载 NoticeCenter。
+    }
+    showFrostedToast(context, '已清除全部通知');
+  }
+
   void _onScroll(int tab) {
     final st = _states[tab];
     if (!st.scroll.hasClients || st.loadMoreQueued) return;
@@ -645,6 +678,15 @@ class _NotificationsPageState extends State<NotificationsPage> {
     final chrome = context.read<ChromeController>();
     final isLoggedIn = context.select<FrostedStore, bool>((s) => s.isLoggedIn);
     final unreadDm = context.select<ImCenter, int>((c) => c.totalUnreadCount);
+    bool hasCenterNotices = false;
+    try {
+      hasCenterNotices = context.select<NoticeCenter, bool>(
+        (c) => c.items.isNotEmpty || c.unreadCount > 0,
+      );
+    } on ProviderNotFoundException {
+      hasCenterNotices = false;
+    }
+    final canClearNotices = _hasAnyLoadedNotification || hasCenterNotices;
     final isTabActive =
         TickerMode.valuesOf(context).enabled && Visibility.of(context);
     final top = pageTopInset(context);
@@ -671,7 +713,9 @@ class _NotificationsPageState extends State<NotificationsPage> {
             segments: [..._segments, (_dmTab, dmLabel)],
           ),
         ),
-        actions: _isDmTab && isLoggedIn
+        actions: !isLoggedIn
+            ? const []
+            : _isDmTab
             ? [
                 IconButton(
                   onPressed: () =>
@@ -685,7 +729,15 @@ class _NotificationsPageState extends State<NotificationsPage> {
                   icon: const GlyphIcon(FrostedGlyphs.openExternal, size: 19),
                 ),
               ]
-            : const [],
+            : [
+                IconButton(
+                  onPressed: canClearNotices
+                      ? () => unawaited(_clearAllNotifications())
+                      : null,
+                  tooltip: '清除全部通知',
+                  icon: const GlyphIcon(FrostedGlyphs.delete, size: 20),
+                ),
+              ],
       ),
       body: ChromeScrollListener(
         onHiddenChanged: (hidden) {

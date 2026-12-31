@@ -368,11 +368,202 @@ Future<void> showFrostedActionSheet(
   actions[index].$2();
 }
 
+typedef FrostedGlassConfig = ({
+  LiquidGlassLevel liquidGlass,
+  bool blurEffects,
+  DockGlassPreset dockGlassStyle,
+  double dockFrostAmount,
+  double dockRefractionAmount,
+  bool topBarGlassEdge,
+});
+
+/// 读取当前液态玻璃设置；单测/独立预览未挂 [FrostedSettings] 时回退默认值。
+FrostedGlassConfig readFrostedGlassConfig(BuildContext context) {
+  try {
+    return context.select<FrostedSettings, FrostedGlassConfig>(
+      (s) => (
+        liquidGlass: s.liquidGlass,
+        blurEffects: s.blurEffects,
+        dockGlassStyle: s.dockGlassStyle,
+        dockFrostAmount: s.dockFrostAmount,
+        dockRefractionAmount: s.dockRefractionAmount,
+        topBarGlassEdge: s.topBarGlassEdge,
+      ),
+    );
+  } on ProviderNotFoundException {
+    return (
+      liquidGlass: LiquidGlassLevel.standard,
+      blurEffects: true,
+      dockGlassStyle: DockGlassPreset.prism,
+      dockFrostAmount: defaultDockFrostAmount,
+      dockRefractionAmount: defaultDockRefractionAmount,
+      topBarGlassEdge: false,
+    );
+  }
+}
+
+/// 按当前设置构造统一的 Prism 液态玻璃样式（顶栏、底栏、悬浮按钮、标签胶囊共用）。
+LiquidGlassStyle buildFrostedLiquidGlassStyle(
+  ColorScheme scheme,
+  FrostedGlassConfig cfg, {
+  bool edge = true,
+  Color? tintOverride,
+  double? saturationOverride,
+  double crystalHaze = 0,
+  double crystalHazeBlur = 0,
+}) {
+  final base = cfg.dockGlassStyle == DockGlassPreset.crystal
+      ? LiquidGlassStyle.crystalBar(
+          scheme,
+          frost: cfg.dockFrostAmount,
+          refraction: cfg.dockRefractionAmount,
+          haze: crystalHaze,
+          hazeBlur: crystalHazeBlur,
+        )
+      : LiquidGlassStyle.pill(scheme);
+  final sized = edge ? base : base.withoutEdge();
+  if (tintOverride == null && saturationOverride == null) return sized;
+  return LiquidGlassStyle(
+    tint: tintOverride ?? sized.tint,
+    contrast: sized.contrast,
+    blur: sized.blur,
+    haze: sized.haze,
+    hazeBlur: sized.hazeBlur,
+    refraction: sized.refraction,
+    bevel: sized.bevel,
+    saturation: saturationOverride ?? sized.saturation,
+    brightness: sized.brightness,
+    rim: sized.rim,
+    rimWidth: sized.rimWidth,
+    rimTail: sized.rimTail,
+    rimFocus: sized.rimFocus,
+    rimAdded: sized.rimAdded,
+    endShade: sized.endShade,
+    dispersion: sized.dispersion,
+    rimBlur: sized.rimBlur,
+    hairline: sized.hairline,
+    hairlineSide: sized.hairlineSide,
+    deepRefraction: sized.deepRefraction,
+    diagonalRim: sized.diagonalRim,
+    keepDispersion: sized.keepDispersion,
+  );
+}
+
+/// 浮层胶囊/圆钮的液态玻璃壳：与顶栏、底栏、FAB 共用同一套档位与样式。
+class FrostedGlassPillSurface extends StatelessWidget {
+  const FrostedGlassPillSurface({
+    super.key,
+    required this.borderRadius,
+    required this.child,
+    this.shadows = const [],
+  });
+
+  final BorderRadius borderRadius;
+  final Widget child;
+  final List<BoxShadow> shadows;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    final cfg = readFrostedGlassConfig(context);
+    final glassHost = LiquidGlassScope.of(context);
+    if (!context.isM3 &&
+        glassHost &&
+        cfg.blurEffects &&
+        cfg.liquidGlass != LiquidGlassLevel.off) {
+      return LiquidGlass(
+        style: buildFrostedLiquidGlassStyle(scheme, cfg),
+        borderRadius: borderRadius,
+        shadows: shadows,
+        child: child,
+      );
+    }
+    if (!context.isM3 && cfg.blurEffects) {
+      final tint = SurfaceLevel.floatingOf(scheme).colorOf(scheme);
+      return DecoratedBox(
+        decoration: BoxDecoration(borderRadius: borderRadius, boxShadow: shadows),
+        child: ClipRSuperellipse(
+          borderRadius: borderRadius,
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+            child: ColoredBox(
+              color: tint.withValues(
+                alpha: scheme.brightness == Brightness.dark ? 0.68 : 0.72,
+              ),
+              child: child,
+            ),
+          ),
+        ),
+      );
+    }
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: SurfaceLevel.floatingOf(scheme).colorOf(scheme),
+        borderRadius: borderRadius,
+        boxShadow: shadows,
+      ),
+      child: child,
+    );
+  }
+}
+
+/// 顶栏下方带分段标签的页面主体：
+/// Prism 模式下让胶囊悬浮在列表上方（外层透明，内容穿透顶栏与胶囊产生玻璃感）；
+/// M3 模式下保持稳重的纵向排列。
+class FrostedFloatingTabBody extends StatelessWidget {
+  const FrostedFloatingTabBody({
+    super.key,
+    required this.tabBar,
+    required this.bodyBuilder,
+    this.tabHeight = 36,
+    this.horizontalPadding = 14,
+  });
+
+  final Widget tabBar;
+  final Widget Function(BuildContext context, double topInset) bodyBuilder;
+  final double tabHeight;
+  final double horizontalPadding;
+
+  @override
+  Widget build(BuildContext context) {
+    final baseTop = pageTopInset(context);
+    if (context.isM3) {
+      return Column(
+        children: [
+          SizedBox(height: baseTop),
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              horizontalPadding,
+              0,
+              horizontalPadding,
+              8,
+            ),
+            child: tabBar,
+          ),
+          Expanded(child: bodyBuilder(context, 4)),
+        ],
+      );
+    }
+    final contentTop = baseTop + tabHeight + 10;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        bodyBuilder(context, contentTop),
+        Positioned(
+          left: horizontalPadding,
+          right: horizontalPadding,
+          top: baseTop,
+          child: tabBar,
+        ),
+      ],
+    );
+  }
+}
+
 /// 液态玻璃主题下的悬浮操作按钮。
 ///
-/// Prism 开启液态玻璃时以主色半透明 [LiquidGlass] 为底，按下由玻璃自身
-/// 发光高亮；关闭液态玻璃或切到 M3 / MD Glass 时原样退回
-/// [FloatingActionButton]，保留长按、随滚动收起等既有交互。
+/// Prism 下跟随全局液态玻璃档位、样式（Prism 磨砂 / 清透液态玻璃）与磨砂/折射参数；
+/// 关闭液态玻璃、关闭毛玻璃模糊或切到 M3 / MD Glass 时退回 [FloatingActionButton]。
 class FrostedGlassFab extends StatelessWidget {
   const FrostedGlassFab({
     super.key,
@@ -398,7 +589,12 @@ class FrostedGlassFab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final glassOn = !context.isM3 && LiquidGlassScope.of(context);
+    final cfg = readFrostedGlassConfig(context);
+    final glassOn =
+        !context.isM3 &&
+        LiquidGlassScope.of(context) &&
+        cfg.blurEffects &&
+        cfg.liquidGlass != LiquidGlassLevel.off;
     if (!glassOn) {
       final label = this.label;
       if (label != null) {
@@ -425,6 +621,7 @@ class FrostedGlassFab extends StatelessWidget {
       extended: extended,
       onLongPress: onLongPress,
       tooltip: tooltip,
+      glassConfig: cfg,
     );
   }
 }
@@ -433,6 +630,7 @@ class _FrostedGlassFabSurface extends StatefulWidget {
   const _FrostedGlassFabSurface({
     required this.onPressed,
     required this.icon,
+    required this.glassConfig,
     this.label,
     this.extended = true,
     this.onLongPress,
@@ -441,6 +639,7 @@ class _FrostedGlassFabSurface extends StatefulWidget {
 
   final VoidCallback? onPressed;
   final Widget icon;
+  final FrostedGlassConfig glassConfig;
   final Widget? label;
   final bool extended;
   final VoidCallback? onLongPress;
@@ -466,17 +665,15 @@ class _FrostedGlassFabSurfaceState extends State<_FrostedGlassFabSurface> {
     final radius = BorderRadius.circular(FrostedGlassFab.radius);
     final hasLabel = widget.label != null;
     final isExtended = hasLabel && widget.extended;
-    final style = LiquidGlassStyle(
-      // 主色半透明玻璃底，内容用 onPrimary 保持与实体 FAB 相同的对比关系。
-      tint: scheme.primary.withValues(alpha: 0.46),
-      saturation: 1.2,
-      rim: dark ? 0.14 : 0.2,
-      rimWidth: 1.2,
-      rimTail: 0.17,
-      rimFocus: 1,
-      rimAdded: 0.38,
-      hairline: dark ? 0 : 0.34,
-      hairlineSide: dark ? 0.73 : 0.5,
+    final cfg = widget.glassConfig;
+    final tintAlpha = cfg.dockGlassStyle == DockGlassPreset.crystal
+        ? (0.42 + 0.34 * cfg.dockFrostAmount).clamp(0.42, 0.80)
+        : (cfg.liquidGlass == LiquidGlassLevel.standard ? 0.56 : 0.46);
+    final style = buildFrostedLiquidGlassStyle(
+      scheme,
+      cfg,
+      tintOverride: scheme.primary.withValues(alpha: tintAlpha),
+      saturationOverride: 1.2,
     );
     final duration = context.motionDuration(M3Motion.defaultSpatialDuration);
     final curve = M3Motion.springCurve(
@@ -763,65 +960,39 @@ class FrostedBlurBar extends StatelessWidget {
   }
 }
 
-/// 顶栏的液态玻璃壳：与底栏共用同一套档位、风格、磨砂与折射。
+/// 顶栏 / 底栏的液态玻璃壳：与主壳底栏共用同一套档位、风格、磨砂与折射。
 ///
 /// Material 3 Expressive 下绕过液态玻璃与模糊，直接走 Scrolled-Under Tonal 变色。
 class FrostedGlassBar extends StatelessWidget {
-  const FrostedGlassBar({super.key, required this.child});
+  const FrostedGlassBar({
+    super.key,
+    required this.child,
+    this.isBottomBar = false,
+  });
 
   final Widget child;
+  final bool isBottomBar;
 
   @override
   Widget build(BuildContext context) {
     if (context.isM3) {
-      return FrostedBlurBar(child: child);
+      return FrostedBlurBar(isBottomBar: isBottomBar, child: child);
     }
-    final (
-      :liquidGlass,
-      :blurEffects,
-      :dockGlassStyle,
-      :dockFrostAmount,
-      :dockRefractionAmount,
-      :topBarGlassEdge,
-    ) = context
-        .select<
-          FrostedSettings,
-          ({
-            LiquidGlassLevel liquidGlass,
-            bool blurEffects,
-            DockGlassPreset dockGlassStyle,
-            double dockFrostAmount,
-            double dockRefractionAmount,
-            bool topBarGlassEdge,
-          })
-        >(
-          (s) => (
-            liquidGlass: s.liquidGlass,
-            blurEffects: s.blurEffects,
-            dockGlassStyle: s.dockGlassStyle,
-            dockFrostAmount: s.dockFrostAmount,
-            dockRefractionAmount: s.dockRefractionAmount,
-            topBarGlassEdge: s.topBarGlassEdge,
-          ),
-        );
+    final cfg = readFrostedGlassConfig(context);
     final glassHost = LiquidGlassScope.of(context);
-    if (!glassHost || !blurEffects || liquidGlass == LiquidGlassLevel.off) {
-      return FrostedBlurBar(child: child);
+    if (!glassHost ||
+        !cfg.blurEffects ||
+        cfg.liquidGlass == LiquidGlassLevel.off) {
+      return FrostedBlurBar(isBottomBar: isBottomBar, child: child);
     }
     final scheme = context.colorScheme;
-    final base = dockGlassStyle == DockGlassPreset.crystal
-        ? LiquidGlassStyle.crystalBar(
-            scheme,
-            frost: dockFrostAmount,
-            refraction: dockRefractionAmount,
-            haze: 0.45,
-            hazeBlur: 12,
-          )
-        : LiquidGlassStyle.pill(scheme);
-    // 顶栏贴着屏幕上沿，默认不要描边：暗色下全宽玻璃的折射/斜面会在下沿
-    // 拉出一条亮线。想看亮边可以在设置里打开。
-    final style = topBarGlassEdge ? base : base.withoutEdge();
-    // 顶栏贴住屏幕上沿，四条边都是直角：它是一条栏，不是卡片。
+    // 顶栏贴着屏幕上沿，默认不要描边；底栏同理去掉外框亮边，仅留投影区分层次。
+    final style = buildFrostedLiquidGlassStyle(
+      scheme,
+      cfg,
+      edge: !isBottomBar && cfg.topBarGlassEdge,
+    );
+    // 贴住屏幕上/下沿，四条边都是直角。
     return RepaintBoundary(
       child: LiquidGlass(
         style: style,
@@ -832,7 +1003,7 @@ class FrostedGlassBar extends StatelessWidget {
               alpha: scheme.brightness == Brightness.dark ? 0.22 : 0.08,
             ),
             blurRadius: 18,
-            offset: const Offset(0, 4),
+            offset: Offset(0, isBottomBar ? -4 : 4),
           ),
         ],
         child: child,

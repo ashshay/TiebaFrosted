@@ -517,9 +517,13 @@ class _ReplySheetState extends State<ReplySheet>
     final sheet = HalfSheetScope.maybeOf(context);
     final disabled = context.disableAnimations;
 
-    final inputFill = isDark
+    final glassSheet = !context.isM3 && LiquidGlassScope.of(context);
+    final rawInputFill = isDark
         ? SurfaceLevel.card.colorOf(scheme)
         : SurfaceLevel.page.colorOf(scheme);
+    final inputFill = glassSheet
+        ? rawInputFill.withValues(alpha: isDark ? 0.45 : 0.62)
+        : rawInputFill;
     final quotePreview = widget.quotePreview?.trim() ?? '';
 
     return LayoutBuilder(

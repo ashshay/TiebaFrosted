@@ -190,17 +190,6 @@ class SettingsHabitPage extends StatelessWidget {
                   !settings.quickSwitchAccount,
                 ),
               ),
-              FrostedListRow(
-                leading: const GlyphIcon(ActionGlyphs.person, size: 20),
-                title: const Text('底栏「我的」显示头像'),
-                subtitle: const Text('用当前账号头像替换「我的」图标'),
-                trailing: Switch(
-                  value: settings.profileTabAvatar,
-                  onChanged: settings.setProfileTabAvatar,
-                ),
-                onPressed: () =>
-                    settings.setProfileTabAvatar(!settings.profileTabAvatar),
-              ),
             ],
           ),
           const FrostedSectionTitle('图片上传水印'),

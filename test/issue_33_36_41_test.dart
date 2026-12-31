@@ -703,5 +703,91 @@ void main() {
       expect(requestedSorts, [3]);
       expect(find.text('显卡吧热门帖'), findsOneWidget);
     });
+
+    testWidgets('Issue #50-1：点击贴吧页右下角刷新按钮后自动回到列表顶部', (tester) async {
+      final env = await _makeBaseEnv();
+      var loadCount = 0;
+      final repo = _FakeForumRepo(
+        api: env.api,
+        store: env.store,
+        settings: env.settings,
+        db: env.db,
+        mediaSaver: MediaSaver(Dio()),
+        onGetForumPage: (page, sortType) async {
+          loadCount++;
+          return ForumPageResult(
+            forum: const TiebaForum(id: 201, name: '高通'),
+            page: const TiebaPageInfo(currentPage: 1, totalPage: 1, hasMore: false),
+            navTabs: const [
+              ForumTab(tabId: 1, tabType: 13, tabName: '热门'),
+              ForumTab(tabId: 503, tabType: 14, tabName: '最新'),
+            ],
+            threads: [
+              for (var i = 0; i < 20; i++)
+                TiebaThread(
+                  id: 1000 + i,
+                  threadId: 1000 + i,
+                  title: '帖子标题 $i',
+                  abstractText: '摘要内容用于撑高卡片列表以便测试滚动与刷新回顶',
+                  forumName: '高通',
+                ),
+            ],
+          );
+        },
+        onGetByIds: (_) async => const [],
+      );
+
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            Provider<LocalDb>.value(value: env.db),
+            Provider<MediaSaver>.value(value: MediaSaver(Dio())),
+            Provider<TiebaRepo>.value(value: repo),
+            ChangeNotifierProvider<FrostedSettings>.value(value: env.settings),
+            ChangeNotifierProvider<FrostedStore>.value(value: env.store),
+            ChangeNotifierProvider<ChromeController>(
+              create: (_) => ChromeController(),
+            ),
+          ],
+          child: PrismApp(
+            theme: frostedTheme(
+              brightness: Brightness.light,
+              accentArgb: defaultAccent.toARGB32(),
+            ),
+            localizationsDelegates: FrostedUiLocalizations.delegates,
+            supportedLocales: const [Locale('zh', 'CN')],
+            locale: const Locale('zh', 'CN'),
+            builder: (context, child) => ViewScope(
+              size: const Size(412, 915),
+              isMobile: true,
+              child: child ?? const SizedBox.shrink(),
+            ),
+            home: const ForumPage(forumName: '高通'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(loadCount, 1);
+
+      final scrollFinder = find.byType(CustomScrollView);
+      final scrollableState = tester.state<ScrollableState>(
+        find
+            .descendant(of: scrollFinder, matching: find.byType(Scrollable))
+            .first,
+      );
+      scrollableState.position.jumpTo(600);
+      await tester.pumpAndSettle();
+      expect(scrollableState.position.pixels, greaterThan(400));
+
+      // 右下角悬浮刷新按钮（Semantics label: 刷新）
+      await tester.tap(find.bySemanticsLabel('刷新'));
+      await tester.pumpAndSettle();
+      expect(loadCount, 2);
+      expect(scrollableState.position.pixels, equals(0.0));
+    });
   });
 }

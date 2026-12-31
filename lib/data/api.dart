@@ -1948,6 +1948,9 @@ class TiebaApi {
   }
 
   /// 分片上传图片（与 TiebaLite `ImageUploader` 协议一致，单分片 512KB）。
+  static const int maxUploadImageBytes = 5 * 1024 * 1024;
+  static const int maxOriginUploadImageBytes = 10 * 1024 * 1024;
+
   Future<UploadPicResult> uploadPicture({
     required File file,
     required String forumName,
@@ -1959,7 +1962,20 @@ class TiebaApi {
   }) async {
     final cred = credentialProvider();
     final allBytes = await file.readAsBytes();
-    final fileMd5 = md5.convert(allBytes).toString().toLowerCase();
+    if (allBytes.isEmpty) {
+      throw const TiebaApiException(-1, '图片文件为空');
+    }
+    final maxBytes = saveOrigin
+        ? maxOriginUploadImageBytes
+        : maxUploadImageBytes;
+    if (allBytes.length > maxBytes) {
+      final limitMb = saveOrigin ? 10 : 5;
+      throw TiebaApiException(-1, '图片大小超过 $limitMb MB 限制');
+    }
+    final safeWidth = width > 0 ? width : 1080;
+    final safeHeight = height > 0 ? height : 1080;
+    // 与 TiebaLite `MD5Util.toMd5(file)` 保持一致：大写 32 位 MD5。
+    final fileMd5 = md5.convert(allBytes).toString().toUpperCase();
     const chunkSize = 512000;
     final totalChunks = max(1, (allBytes.length + chunkSize - 1) ~/ chunkSize);
     Map<String, dynamic> lastResp = const {};
@@ -1995,17 +2011,17 @@ class TiebaApi {
         'oaid': device.oaidJson,
         'alt': 'json',
         'chunkNo': '${i + 1}',
-        'forum_name': forumName,
+        if (forumName.isNotEmpty) 'forum_name': forumName,
         'groupId': '1',
-        'height': '$height',
-        'width': '$width',
+        'height': '$safeHeight',
+        'width': '$safeWidth',
         'isFinish': isFinish ? '1' : '0',
         'is_bjh': '0',
         'pic_water_type': '${waterType.clamp(0, 2)}',
         'resourceId': '$fileMd5$chunkSize',
         'saveOrigin': saveOrigin ? '1' : '0',
         'size': '${allBytes.length}',
-        'small_flow_fname': forumName,
+        if (forumName.isNotEmpty) 'small_flow_fname': forumName,
       };
       final bodyBytes = _buildTiebaMultipart(
         fields: fields,
@@ -2017,24 +2033,41 @@ class TiebaApi {
         '$_officialHost/c/s/uploadPicture',
         data: Stream.fromIterable([bodyBytes]),
         options: Options(
+          sendTimeout: const Duration(seconds: 60),
+          receiveTimeout: const Duration(seconds: 60),
           headers: {
             'User-Agent': 'bdtb for Android ${TiebaClientVersion.v12}',
             'cookie': device.baiduId.isNotEmpty
                 ? 'ka=open;BAIDUID=${device.baiduId}'
                 : 'ka=open',
+            'cuid': device.newCuid,
+            'cuid_galaxy2': device.newCuid,
+            'cuid_gid': '',
+            'c3_aid': device.aid,
+            'client_logid': '${device.initTimeMs}',
             'Content-Type': 'multipart/form-data; boundary=$_boundary',
             'Content-Length': '${bodyBytes.length}',
           },
           responseType: ResponseType.plain,
         ),
       );
+      _captureBaiduId(resp.headers['set-cookie']);
+      if (resp.statusCode == 413) {
+        throw const TiebaApiException(413, '图片体积过大，被服务端拒绝');
+      }
+      if ((resp.statusCode ?? 200) >= 400) {
+        throw TiebaApiException(
+          resp.statusCode ?? -1,
+          '上传图片失败（HTTP ${resp.statusCode}）',
+        );
+      }
       lastResp = await _decodeJsonChecked(resp.data);
       onProgress?.call((i + 1) / totalChunks);
     }
 
     // 官方客户端返回的是驼峰字段：`picId` + `picInfo.originPic.{width,height}`
     // （与 TiebaLite 的 UploadPictureResultBean 一致）；老接口用 `pic_id`，两种都认。
-    final info = lastResp.obj('info') ?? lastResp;
+    final info = lastResp.obj('info') ?? lastResp.obj('data') ?? lastResp;
     final picInfo = info.obj('picInfo') ?? info.obj('pic_info');
     final originPic =
         picInfo?.obj('originPic') ??
@@ -2062,22 +2095,27 @@ class TiebaApi {
     if (picId.isEmpty) throw const TiebaApiException(-1, '上传图片未返回 picId');
     String picUrlOf(Map<String, dynamic> m) =>
         m.str('picUrl', m.str('pic_url', m.str('url')));
+    int positiveDim(Map<String, dynamic> m, String key, int fallback) {
+      final parsed = m.intOf(key, fallback);
+      return parsed > 0 ? parsed : fallback;
+    }
+
     final originUrl = picUrlOf(originPic);
     final bigUrl = picUrlOf(bigPic).isNotEmpty ? picUrlOf(bigPic) : originUrl;
     final smallUrl =
         picUrlOf(smallPic).isNotEmpty ? picUrlOf(smallPic) : bigUrl;
-    final origW = originPic.intOf('width', width);
-    final origH = originPic.intOf('height', height);
+    final origW = positiveDim(originPic, 'width', safeWidth);
+    final origH = positiveDim(originPic, 'height', safeHeight);
     return UploadPicResult(
       picId: picId,
       width: origW,
       height: origH,
       smallUrl: smallUrl,
-      smallWidth: smallPic.intOf('width', origW),
-      smallHeight: smallPic.intOf('height', origH),
+      smallWidth: positiveDim(smallPic, 'width', origW),
+      smallHeight: positiveDim(smallPic, 'height', origH),
       bigUrl: bigUrl,
-      bigWidth: bigPic.intOf('width', origW),
-      bigHeight: bigPic.intOf('height', origH),
+      bigWidth: positiveDim(bigPic, 'width', origW),
+      bigHeight: positiveDim(bigPic, 'height', origH),
       originUrl: originUrl.isNotEmpty ? originUrl : bigUrl,
     );
   }

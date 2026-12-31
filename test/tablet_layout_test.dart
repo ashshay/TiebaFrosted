@@ -259,67 +259,138 @@ void main() {
       }
     });
 
-    test('侧栏第一行在开关与间隔之后，横向留出左右内缩', () {
+    test('侧栏主导航垂直居中，含顶部快捷区与底部开关边界', () {
       const paneWidth = railCompactWidth;
-      // 40 + 4（开关行）+ 8（间隔）= 52 之上才是第一行。
-      expect(
-        railIndexAt(const Offset(20, 40), count: 4, paneWidth: paneWidth),
-        -1,
+      const paneHeight = 800.0;
+      final row0Y = railDestinationCenterY(
+        0,
+        count: 4,
+        paneHeight: paneHeight,
+        leadingActionCount: 3,
+      );
+      final row1Y = railDestinationCenterY(
+        1,
+        count: 4,
+        paneHeight: paneHeight,
+        leadingActionCount: 3,
+      );
+      final row3Y = railDestinationCenterY(
+        3,
+        count: 4,
+        paneHeight: paneHeight,
+        leadingActionCount: 3,
       );
       expect(
-        railIndexAt(const Offset(20, 60), count: 4, paneWidth: paneWidth),
+        railIndexAt(
+          Offset(paneWidth / 2, row0Y),
+          count: 4,
+          paneWidth: paneWidth,
+          paneHeight: paneHeight,
+          leadingActionCount: 3,
+        ),
         0,
       );
       expect(
-        railIndexAt(const Offset(20, 110), count: 4, paneWidth: paneWidth),
+        railIndexAt(
+          Offset(paneWidth / 2, row1Y),
+          count: 4,
+          paneWidth: paneWidth,
+          paneHeight: paneHeight,
+          leadingActionCount: 3,
+        ),
         1,
+      );
+      expect(
+        railIndexAt(
+          Offset(paneWidth / 2, row3Y),
+          count: 4,
+          paneWidth: paneWidth,
+          paneHeight: paneHeight,
+          leadingActionCount: 3,
+        ),
+        3,
+      );
+      // 顶部快捷区与底部展开开关区域不命中主导航。
+      expect(
+        railIndexAt(
+          const Offset(paneWidth / 2, 40),
+          count: 4,
+          paneWidth: paneWidth,
+          paneHeight: paneHeight,
+          leadingActionCount: 3,
+        ),
+        -1,
+      );
+      expect(
+        railIndexAt(
+          const Offset(paneWidth / 2, paneHeight - 24),
+          count: 4,
+          paneWidth: paneWidth,
+          paneHeight: paneHeight,
+          leadingActionCount: 3,
+        ),
+        -1,
       );
       // 横向内缩之外点到的是空白。
       expect(
-        railIndexAt(const Offset(1, 60), count: 4, paneWidth: paneWidth),
+        railIndexAt(
+          Offset(2, row0Y),
+          count: 4,
+          paneWidth: paneWidth,
+          paneHeight: paneHeight,
+          leadingActionCount: 3,
+        ),
         -1,
       );
       expect(
-        railIndexAt(const Offset(20, 60), count: 4, paneWidth: paneWidth - 1),
-        0,
-      );
-      // 行数用完以后不再命中。
-      expect(
-        railIndexAt(const Offset(20, 400), count: 4, paneWidth: paneWidth),
+        railIndexAt(
+          Offset(paneWidth - 2, row0Y),
+          count: 4,
+          paneWidth: paneWidth,
+          paneHeight: paneHeight,
+          leadingActionCount: 3,
+        ),
         -1,
       );
     });
 
     test('侧栏命中也算上状态栏那一段', () {
       const paneWidth = railCompactWidth;
+      const paneHeight = 800.0;
       const safe = EdgeInsets.only(top: 24);
-      // 有 24dp 状态栏时第一行从 80 开始，而不是从 56 开始。
-      expect(
-        railIndexAt(
-          const Offset(20, 60),
-          count: 4,
-          paneWidth: paneWidth,
-          safeArea: safe,
-        ),
-        -1,
+      final noSafeY = railDestinationCenterY(
+        0,
+        count: 4,
+        paneHeight: paneHeight,
       );
+      final safeY = railDestinationCenterY(
+        0,
+        count: 4,
+        paneHeight: paneHeight,
+        safeArea: safe,
+      );
+      // 状态栏会把中部居中区域整体下移一半状态栏高度。
+      expect(safeY, greaterThan(noSafeY));
       expect(
         railIndexAt(
-          const Offset(20, 90),
+          Offset(paneWidth / 2, safeY),
           count: 4,
           paneWidth: paneWidth,
+          paneHeight: paneHeight,
           safeArea: safe,
         ),
         0,
       );
+      // 状态栏自身位置不命中任何导航项。
       expect(
         railIndexAt(
-          const Offset(20, 140),
+          const Offset(paneWidth / 2, 12),
           count: 4,
           paneWidth: paneWidth,
+          paneHeight: paneHeight,
           safeArea: safe,
         ),
-        1,
+        -1,
       );
     });
   });
@@ -535,20 +606,26 @@ void main() {
         expect(tester.takeException(), isNull, reason: '首屏');
 
         if (size.shortestSide >= 600) {
-          // 平板：侧栏四格的纵向中心（状态栏为 0 时第一行从 56 起，步长 44）。
+          // 平板：侧栏主导航垂直居中，按 railDestinationCenterY 精准点击。
+          final sidebarWidget = tester.widget<NavigationSidebar>(
+            find.byType(NavigationSidebar),
+          );
           final rail = tester.getRect(find.byType(NavigationSidebar));
           int selected() => tester
               .widget<NavigationSidebar>(find.byType(NavigationSidebar))
               .selectedIndex;
-          final count = tester
-              .widget<NavigationSidebar>(find.byType(NavigationSidebar))
-              .destinations
-              .length;
+          final count = sidebarWidget.destinations.length;
+          final leadingCount = sidebarWidget.leadingActions.length;
           expect(count, greaterThan(1));
           for (var index = 0; index < count; index++) {
-            await tester.tapAt(
-              Offset(rail.left + rail.width / 2, 56.0 + 44 * index + 20),
-            );
+            final dy = rail.top +
+                railDestinationCenterY(
+                  index,
+                  count: count,
+                  paneHeight: rail.height,
+                  leadingActionCount: leadingCount,
+                );
+            await tester.tapAt(Offset(rail.left + rail.width / 2, dy));
             await tester.pumpAndSettle();
             expect(selected(), index, reason: '侧栏第 ${index + 1} 格没切过去');
             expect(
@@ -781,22 +858,45 @@ void main() {
       expect(find.byType(NavigationDock), findsNothing);
     });
 
-    testWidgets('点侧栏图标能切页', (tester) async {
+    testWidgets('点侧栏图标能切页且紧凑态保留短文字标签与顶部快捷区', (tester) async {
       await _pumpApp(tester, const Size(1280, 800));
+      final sidebarWidget = tester.widget<NavigationSidebar>(
+        find.byType(NavigationSidebar),
+      );
       int selected() => tester
           .widget<NavigationSidebar>(find.byType(NavigationSidebar))
           .selectedIndex;
       expect(selected(), 0);
+      // 紧凑态保留短文字标签 + 顶部快捷入口（头像/通知/搜索）+ 56×56 大圆角方块选中态。
+      expect(sidebarWidget.leadingActions.length, 3);
+      expect(
+        find.descendant(
+          of: find.byType(NavigationSidebar),
+          matching: find.text('首页'),
+        ),
+        findsOneWidget,
+      );
+      final indicator = tester.getRect(
+        find.byKey(const ValueKey('rail-selection-indicator')),
+      );
+      expect(indicator.width, closeTo(railItemSize, 0.5));
+      expect(indicator.height, closeTo(railItemSize, 0.5));
 
-      // 侧栏第 2 格是「动态」；收起时只有图标，没有可点的文字，按位置点。
       final rail = tester.getRect(find.byType(NavigationSidebar));
-      await tester.tapAt(Offset(rail.left + rail.width / 2, rail.top + 110));
+      final secondCenterY = rail.top +
+          railDestinationCenterY(
+            1,
+            count: sidebarWidget.destinations.length,
+            paneHeight: rail.height,
+            leadingActionCount: sidebarWidget.leadingActions.length,
+          );
+      await tester.tapAt(Offset(rail.left + rail.width / 2, secondCenterY));
       await tester.pumpAndSettle();
 
       expect(selected(), 1);
     });
 
-    testWidgets('侧栏的收起/展开开关真的会展开', (tester) async {
+    testWidgets('侧栏的收起/展开开关位于底部并真的会展开', (tester) async {
       await _pumpApp(tester, const Size(1280, 800));
       bool expanded() => tester
           .widget<NavigationSidebar>(find.byType(NavigationSidebar))
@@ -807,23 +907,43 @@ void main() {
       expect(expanded(), isFalse);
       expect(railWidth(), closeTo(railCompactWidth, 0.5));
 
-      // 开关在第一行：状态栏高度 + 4 的竖向留白之后，高 40。
-      // 测试画布没有状态栏，所以它的中心在 top + 26。
-      final rail = tester.getRect(find.byType(NavigationSidebar));
-      await tester.tapAt(Offset(rail.left + rail.width / 2, rail.top + 26));
+      // 开关在底部：点开后横向展开。
+      final expandToggle = find.descendant(
+        of: find.byType(NavigationSidebar),
+        matching: find.byTooltip('展开'),
+      );
+      expect(expandToggle, findsOneWidget);
+      await tester.tap(expandToggle);
       await tester.pumpAndSettle();
 
       expect(expanded(), isTrue);
       expect(railWidth(), closeTo(railExpandedWidth, 0.5));
 
       // 再点一次收回去。
-      final wide = tester.getRect(find.byType(NavigationSidebar));
-      await tester.tapAt(
-        Offset(wide.left + railCompactWidth / 2, wide.top + 26),
+      final collapseToggle = find.descendant(
+        of: find.byType(NavigationSidebar),
+        matching: find.byTooltip('收起'),
       );
+      await tester.tap(collapseToggle);
       await tester.pumpAndSettle();
       expect(expanded(), isFalse);
       expect(railWidth(), closeTo(railCompactWidth, 0.5));
+    });
+
+    testWidgets('双风格下平板首页 FAB 均浮于右下角', (tester) async {
+      for (final style in UiStyle.values) {
+        await _pumpApp(
+          tester,
+          const Size(1280, 800),
+          forums: const [],
+          initialPrefs: {'ui_style': style.index},
+        );
+        final rail = tester.getRect(find.byType(NavigationSidebar));
+        final fab = tester.getRect(find.byKey(const ValueKey('shell-fab')));
+        expect(fab.right, closeTo(1280 - 16, 0.5));
+        expect(fab.bottom, closeTo(800 - 16, 0.5));
+        expect(fab.left, greaterThan(rail.right));
+      }
     });
   });
 

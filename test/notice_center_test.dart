@@ -10,6 +10,7 @@ import 'package:tieba_frosted/app.dart';
 import 'package:tieba_frosted/core/device.dart';
 import 'package:tieba_frosted/data/api.dart';
 import 'package:tieba_frosted/data/cookie_vault.dart';
+import 'package:tieba_frosted/data/im_center.dart';
 import 'package:tieba_frosted/data/local_db.dart';
 import 'package:tieba_frosted/data/media_saver.dart';
 import 'package:tieba_frosted/data/models.dart';
@@ -18,9 +19,12 @@ import 'package:tieba_frosted/data/oksign_notifier.dart';
 import 'package:tieba_frosted/data/repo.dart';
 import 'package:tieba_frosted/data/settings.dart';
 import 'package:tieba_frosted/data/store.dart';
+import 'package:tieba_frosted/data/tab_cache.dart';
 import 'package:tieba_frosted/data/updater.dart';
+import 'package:tieba_frosted/ui/chrome.dart';
 import 'package:tieba_frosted/ui/localizations.dart';
 import 'package:tieba_frosted/ui/pages/notice_center_page.dart';
+import 'package:tieba_frosted/ui/pages/notifications_page.dart';
 import 'package:tieba_frosted/ui/routes.dart';
 import 'package:tieba_frosted/ui/theme.dart';
 import 'package:tieba_frosted/ui/widgets/notice_card.dart';
@@ -870,6 +874,215 @@ void main() {
       expect(find.byType(NoticeCenterPage), findsOneWidget);
       expect(find.text('登录后才有通知'), findsOneWidget);
       expect(find.text('全部已读'), findsNothing);
+    });
+
+    test('NoticeCenter.clearAll 与 TabSnapshotCache.clearNotifications 清空全部通知并保留已读', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final settings = FrostedSettings(prefs);
+      final db = LocalDb.inMemory();
+      final store = FrostedStore(db: db, prefs: prefs, cookies: CookieVault());
+      await store.init();
+      await store.saveAccount(
+        const AccountRecord(uid: '100', bduss: 'b', name: 'u'),
+      );
+      final api = TiebaApi(
+        device: TiebaDevice.ephemeral(),
+        dio: Dio()..httpClientAdapter = _EmptyAdapter(),
+        credentialProvider: () =>
+            (bduss: 'b', stoken: 's', tbs: 't', uid: '100', zid: '', webCookie: ''),
+      );
+      final repo = TiebaRepo(
+        api: api,
+        store: store,
+        settings: settings,
+        db: db,
+        mediaSaver: MediaSaver(api.rawDio),
+      );
+      final sampleReply = const NotificationItem(
+        threadId: 1001,
+        postId: 2001,
+        title: '帖子标题',
+        content: '回复内容',
+        forumName: '测试',
+        userName: '路人甲',
+        time: 1000,
+      );
+      var clearedSystem = 0;
+      var headsUpCount = 0;
+      final center = NoticeCenter(
+        repo: repo,
+        settings: settings,
+        store: store,
+        replyLoader: () async => _page([sampleReply]),
+        likeLoader: () async => _page(const []),
+        atLoader: () async => _page(const []),
+      );
+      center.onClearSystemNotices = () => clearedSystem++;
+      center.onHeadsUp = (fresh) => headsUpCount += fresh.length;
+      addTearDown(center.dispose);
+
+      await center.refresh();
+      expect(center.items.length, 1);
+      expect(center.unreadCount, 1);
+      expect(headsUpCount, 1);
+
+      center.clearAll();
+      expect(center.items, isEmpty);
+      expect(center.unreadCount, 0);
+      expect(clearedSystem, greaterThanOrEqualTo(1));
+
+      // 再拉一次旧通知时不应再次报未读横幅
+      await center.refresh();
+      expect(center.unreadCount, 0);
+      expect(headsUpCount, 1);
+
+      TabSnapshotCache.instance.configureForTesting(() async => null);
+      addTearDown(() => TabSnapshotCache.instance.configureForTesting(null));
+      await TabSnapshotCache.instance.saveNotifications(
+        '100',
+        tab: 0,
+        items: [sampleReply],
+        hasMore: true,
+      );
+      await TabSnapshotCache.instance.saveNotifications(
+        '100',
+        tab: 1,
+        items: [sampleReply],
+        hasMore: false,
+      );
+      await TabSnapshotCache.instance.saveNotifications(
+        '100',
+        tab: 2,
+        items: [sampleReply],
+        hasMore: false,
+      );
+      await TabSnapshotCache.instance.clearNotifications('100');
+      expect(
+        await TabSnapshotCache.instance.readNotifications('100', tab: 0),
+        isNull,
+      );
+      expect(
+        await TabSnapshotCache.instance.readNotifications('100', tab: 1),
+        isNull,
+      );
+      expect(
+        await TabSnapshotCache.instance.readNotifications('100', tab: 2),
+        isNull,
+      );
+    });
+
+    testWidgets('消息页点击「清除全部通知」确认后清空列表与未读', (tester) async {
+      await tester.binding.setSurfaceSize(_size);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      SharedPreferences.setMockInitialValues({});
+      TabSnapshotCache.instance.configureForTesting(() async => null);
+      addTearDown(() => TabSnapshotCache.instance.configureForTesting(null));
+
+      final prefs = await SharedPreferences.getInstance();
+      final settings = FrostedSettings(prefs);
+      final db = LocalDb.inMemory();
+      await db.upsertAccount(
+        const AccountRecord(uid: '200', bduss: 'b', name: 'tester'),
+      );
+      final store = FrostedStore(db: db, prefs: prefs, cookies: CookieVault());
+      await store.init();
+      await TabSnapshotCache.instance.saveNotifications(
+        '200',
+        tab: 0,
+        items: const [
+          NotificationItem(
+            threadId: 5001,
+            postId: 6001,
+            title: '测试帖子',
+            content: '测试回复',
+            forumName: '贴吧',
+            userName: '吧友',
+            time: 1200,
+          ),
+        ],
+        hasMore: false,
+      );
+      final device = TiebaDevice.ephemeral();
+      final api = TiebaApi(
+        device: device,
+        dio: Dio()..httpClientAdapter = _EmptyAdapter(),
+        credentialProvider: () =>
+            (bduss: 'b', stoken: 's', tbs: 't', uid: '200', zid: '', webCookie: ''),
+      );
+      final repo = TiebaRepo(
+        api: api,
+        store: store,
+        settings: settings,
+        db: db,
+        mediaSaver: MediaSaver(api.rawDio),
+      );
+      final center = NoticeCenter(
+        repo: repo,
+        settings: settings,
+        store: store,
+        replyLoader: () async => _page(const []),
+        likeLoader: () async => _page(const []),
+        atLoader: () async => _page(const []),
+      );
+      final imCenter = ImCenter(
+        repo: repo,
+        store: store,
+        db: db,
+        device: device,
+      );
+      addTearDown(center.dispose);
+      addTearDown(imCenter.dispose);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<FrostedSettings>.value(value: settings),
+            ChangeNotifierProvider<FrostedStore>.value(value: store),
+            ChangeNotifierProvider<ChromeController>(
+              create: (_) => ChromeController(),
+            ),
+            ChangeNotifierProvider<NoticeCenter>.value(value: center),
+            ChangeNotifierProvider<ImCenter>.value(value: imCenter),
+            Provider<TiebaRepo>.value(value: repo),
+          ],
+          child: PrismApp(
+            theme: frostedTheme(
+              brightness: Brightness.light,
+              accentArgb: defaultAccent.toARGB32(),
+            ),
+            localizationsDelegates: FrostedUiLocalizations.delegates,
+            supportedLocales: const [Locale('zh', 'CN')],
+            locale: const Locale('zh', 'CN'),
+            builder: (context, inner) => ViewScope(
+              size: _size,
+              isMobile: true,
+              child: inner ?? const SizedBox.shrink(),
+            ),
+            home: const BannerHost(
+              topInset: 0,
+              stacked: false,
+              child: NotificationsPage(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('测试回复'), findsOneWidget);
+      await tester.tap(find.byTooltip('清除全部通知'));
+      await tester.pumpAndSettle();
+      expect(find.text('清除全部通知？'), findsOneWidget);
+      await tester.tap(find.text('清除'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('暂无新回复'), findsOneWidget);
+      expect(
+        await TabSnapshotCache.instance.readNotifications('200', tab: 0),
+        isNull,
+      );
+      expect(center.items, isEmpty);
+      expect(center.unreadCount, 0);
     });
   });
 }

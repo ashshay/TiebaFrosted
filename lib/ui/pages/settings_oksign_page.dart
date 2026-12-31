@@ -8,11 +8,10 @@ import 'package:provider/provider.dart';
 import '../../core/platform.dart';
 import '../../data/models.dart';
 import '../../data/native_channels.dart';
+import '../../data/oksign_controller.dart';
 import '../../data/oksign_notifier.dart';
-import '../../data/repo.dart';
 import '../../data/settings.dart';
 import '../../data/store.dart';
-import '../chrome.dart';
 import '../routes.dart';
 import '../widgets/common.dart';
 
@@ -25,135 +24,33 @@ class SettingsOkSignPage extends StatefulWidget {
 }
 
 class _SettingsOkSignPageState extends State<SettingsOkSignPage> {
-  bool _running = false;
-  int _current = 0;
-  int _total = 0;
-  String _currentForum = '';
-  String _currentStatus = '';
   final List<String> _logs = [];
 
   Future<void> _startOkSign({List<FollowedForum>? retryForums}) async {
-    if (_running) return;
-    if (!await ensureLoggedIn(context, reason: '登录后即可使用一键全签')) return;
-    if (!mounted) return;
-
-    setState(() {
-      _running = true;
-      _current = 0;
-      _total = retryForums?.length ?? 0;
-      _currentForum = '';
-      _currentStatus = retryForums != null
-          ? '正在重签 ${retryForums.length} 个失败贴吧...'
-          : '正在获取关注贴吧列表...';
-      _logs.clear();
-    });
-    final accent = context.colorScheme.primary;
-    final repo = context.read<TiebaRepo>();
-    await okSignNotifier.report(OkSignProgress.starting(), accent: accent);
-
-    try {
-      final result = await repo.okSignAll(
-        forumsOverride: retryForums,
-        onProgress: (cur, total, forum, status) {
-          unawaited(
-            okSignNotifier.report(
-              OkSignProgress.step(
-                current: cur,
-                total: total,
-                forum: forum,
-                status: status,
-              ),
-              accent: accent,
-            ),
-          );
-          if (!mounted) return;
-          setState(() {
-            _current = cur;
-            _total = total;
-            _currentForum = forum;
-            _currentStatus = status;
-            if (status != '签到中...') {
-              _logs.insert(0, '$forum：$status');
-            }
-          });
-        },
-      );
-      final summary =
-          '签到完成：共 ${result.total} 吧，本次成功 ${result.signed}，已签跳过 ${result.skipped}，失败 ${result.failed}';
-      await okSignNotifier.report(
-        OkSignProgress.finished(
-          title: result.total == 0 ? '一键签到' : '签到完成',
-          body: summary,
-        ),
-        accent: accent,
-      );
-      if (!mounted) return;
-      setState(() {
-        _running = false;
-        _currentStatus = summary;
-      });
-      showFrostedToast(context, summary);
-      context.read<ChromeController>().requestHomeRefresh();
-    } on Object catch (e) {
-      final message = cleanError(e);
-      await okSignNotifier.report(
-        OkSignProgress.finished(title: '签到失败', body: message),
-        accent: accent,
-      );
-      if (!mounted) return;
-      setState(() {
-        _running = false;
-        _currentStatus = '出错：$message';
-      });
-      showFrostedToast(context, message, level: BannerLevel.error);
-    }
+    if (okSignController.running) return;
+    setState(() => _logs.clear());
+    await runOneClickOkSign(
+      context,
+      allAccounts: false,
+      retryForums: retryForums,
+      onLog: (forum, status) {
+        if (!mounted) return;
+        setState(() => _logs.insert(0, '$forum：$status'));
+      },
+    );
   }
 
   Future<void> _startAllAccountsSign() async {
-    if (_running) return;
-    setState(() {
-      _running = true;
-      _current = 0;
-      _total = 0;
-      _currentForum = '';
-      _currentStatus = '正在为全部已登录账号签到...';
-      _logs.clear();
-    });
-    try {
-      final repo = context.read<TiebaRepo>();
-      final results = await repo.okSignAllAccounts(
-        onProgress: (accIdx, accTotal, accName, forum, status) {
-          if (!mounted) return;
-          setState(() {
-            _current = accIdx;
-            _total = accTotal;
-            _currentForum = '[$accIdx/$accTotal] $accName · $forum';
-            _currentStatus = status;
-            if (status != '签到中...') {
-              _logs.insert(0, '[$accName] $forum：$status');
-            }
-          });
-        },
-      );
-      if (!mounted) return;
-      final totalSigned = results.fold<int>(0, (sum, r) => sum + r.signed);
-      final totalFailed = results.fold<int>(0, (sum, r) => sum + r.failed);
-      final summary =
-          '多账号签到完成：共 ${results.length} 个账号，成功 $totalSigned 吧，失败 $totalFailed 吧';
-      setState(() {
-        _running = false;
-        _currentStatus = summary;
-      });
-      showFrostedToast(context, summary);
-      context.read<ChromeController>().requestHomeRefresh();
-    } on Object catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _running = false;
-        _currentStatus = '出错：${cleanError(e)}';
-      });
-      showFrostedToast(context, cleanError(e), level: BannerLevel.error);
-    }
+    if (okSignController.running) return;
+    setState(() => _logs.clear());
+    await runOneClickOkSign(
+      context,
+      allAccounts: true,
+      onLog: (forum, status) {
+        if (!mounted) return;
+        setState(() => _logs.insert(0, '$forum：$status'));
+      },
+    );
   }
 
   Future<void> _toggleAutoSign(FrostedSettings settings, bool value) async {
@@ -206,7 +103,6 @@ class _SettingsOkSignPageState extends State<SettingsOkSignPage> {
         ),
     ].where((f) => f.forumId > 0 && f.forumName.isNotEmpty).toList();
     final scheme = context.colorScheme;
-    final progress = _total > 0 ? (_current / _total).clamp(0.0, 1.0) : 0.0;
     final timeLabel = _formatTime(
       settings.autoSignHour,
       settings.autoSignMinute,
@@ -222,74 +118,99 @@ class _SettingsOkSignPageState extends State<SettingsOkSignPage> {
           MediaQuery.paddingOf(context).bottom + 24,
         ),
         children: [
-          FrostedCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '立即一键全签',
-                  style: AppTextStyle.headline
-                      .of(context)
-                      .copyWith(fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  _currentStatus.isNotEmpty
-                      ? _currentStatus
-                      : '优先使用官方 mSign 批量签到，其余未签贴吧低频逐一签到',
-                  style: AppTextStyle.footnote
-                      .of(context)
-                      .copyWith(color: scheme.onSurfaceVariant),
-                ),
-                if (_running) ...[
-                  const SizedBox(height: 10),
-                  LinearProgressIndicator(value: progress),
-                  if (_currentForum.isNotEmpty) ...[
+          ListenableBuilder(
+            listenable: okSignController,
+            builder: (context, _) {
+              final running = okSignController.running;
+              final cur = okSignController.current;
+              final total = okSignController.total;
+              final progress = total > 0 ? (cur / total).clamp(0.0, 1.0) : 0.0;
+              final currentLabel = okSignController.isAllAccounts &&
+                      okSignController.accountName.isNotEmpty
+                  ? '${okSignController.headline} ${okSignController.accountName} · ${okSignController.forum}'
+                  : okSignController.forum;
+              final statusText = okSignController.status.isNotEmpty
+                  ? okSignController.status
+                  : '优先使用官方 mSign 批量签到，其余未签贴吧低频逐一签到';
+              return FrostedCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '立即一键全签',
+                      style: AppTextStyle.headline
+                          .of(context)
+                          .copyWith(fontWeight: FontWeight.w600),
+                    ),
                     const SizedBox(height: 6),
                     Text(
-                      '$_currentForum ($_current/$_total)',
-                      style: AppTextStyle.caption1
+                      statusText,
+                      style: AppTextStyle.footnote
                           .of(context)
-                          .copyWith(color: scheme.primary),
+                          .copyWith(color: scheme.onSurfaceVariant),
                     ),
+                    if (running) ...[
+                      const SizedBox(height: 10),
+                      LinearProgressIndicator(value: progress),
+                      if (currentLabel.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          total > 0 ? '$currentLabel ($cur/$total)' : currentLabel,
+                          style: AppTextStyle.caption1
+                              .of(context)
+                              .copyWith(color: scheme.primary),
+                        ),
+                      ],
+                    ],
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                        onPressed: running ? null : _startOkSign,
+                        child: Text(running ? '正在签到...' : '开始一键全签'),
+                      ),
+                    ),
+                    if (failedForums.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton(
+                          onPressed: running
+                              ? null
+                              : () => _startOkSign(retryForums: failedForums),
+                          child: Text('仅重签失败贴吧（${failedForums.length} 个）'),
+                        ),
+                      ),
+                    ],
+                    if (accountCount > 1) ...[
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton(
+                          onPressed: running ? null : _startAllAccountsSign,
+                          child: Text('全部账号一键签到（$accountCount 个）'),
+                        ),
+                      ),
+                    ],
                   ],
-                ],
-                const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    onPressed: _running ? null : _startOkSign,
-                    child: Text(_running ? '正在签到...' : '开始一键全签'),
-                  ),
                 ),
-                if (failedForums.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton(
-                      onPressed: _running
-                          ? null
-                          : () => _startOkSign(retryForums: failedForums),
-                      child: Text('仅重签失败贴吧（${failedForums.length} 个）'),
-                    ),
-                  ),
-                ],
-                if (accountCount > 1) ...[
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton(
-                      onPressed: _running ? null : _startAllAccountsSign,
-                      child: Text('全部账号一键签到（$accountCount 个）'),
-                    ),
-                  ),
-                ],
-              ],
-            ),
+              );
+            },
           ),
           const FrostedSectionTitle('签到选项'),
           FrostedSettingsGroup(
             children: [
+              FrostedListRow(
+                title: const Text('首页一键签到涵盖全部账号'),
+                subtitle: const Text('开启后点击首页或动态页签到按钮将签到所有已登录账号；长按按钮随时可切换'),
+                trailing: Switch(
+                  value: settings.okSignAllAccountsOnHome,
+                  onChanged: settings.setOkSignAllAccountsOnHome,
+                ),
+                onPressed: () => settings.setOkSignAllAccountsOnHome(
+                  !settings.okSignAllAccountsOnHome,
+                ),
+              ),
               FrostedListRow(
                 title: const Text('优先使用官方批量签到 (mSign)'),
                 subtitle: const Text('对符合等级条件的贴吧合并一次请求'),

@@ -145,61 +145,57 @@ class _HistoryPageState extends State<HistoryPage> {
                   icon: const GlyphIcon(FrostedGlyphs.delete, size: 19),
                 ),
             ],
-      body: Padding(
-        padding: EdgeInsets.only(top: pageTopInset(context)),
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
-              child: FrostedSegmentedControl<int>(
-                value: _filterType,
-                onChanged: _switchType,
-                segments: const [
-                  (2, '帖子'),
-                  (1, '贴吧'),
-                ],
-              ),
-            ),
-            if (searching && !_loading)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(18, 0, 18, 6),
-                child: Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: Text(
-                    '找到 ${_items.length} 条匹配记录',
-                    style: AppTextStyle.caption1
-                        .of(context)
-                        .copyWith(color: scheme.onSurfaceVariant),
-                  ),
+      body: FrostedFloatingTabBody(
+        tabHeight: FrostedSegmentedControl.height,
+        tabBar: FrostedSegmentedControl<int>(
+          value: _filterType,
+          glass: true,
+          onChanged: _switchType,
+          segments: const [
+            (2, '帖子'),
+            (1, '贴吧'),
+          ],
+        ),
+        bodyBuilder: (context, topInset) => _loading
+            ? const FrostedLoading()
+            : _items.isEmpty
+            ? FrostedEmpty(
+                title: searching ? '没有匹配的历史记录' : '暂无浏览历史',
+                message: searching
+                    ? '换个关键词，或切换到另一分类再试'
+                    : null,
+                icon: searching
+                    ? FrostedGlyphs.search
+                    : FrostedGlyphs.clock,
+              )
+            : ListView.separated(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: EdgeInsets.fromLTRB(
+                  14,
+                  topInset,
+                  14,
+                  MediaQuery.paddingOf(context).bottom + 24,
                 ),
-              ),
-            Expanded(
-              child: _loading
-                  ? const FrostedLoading()
-                  : _items.isEmpty
-                      ? FrostedEmpty(
-                          title: searching ? '没有匹配的历史记录' : '暂无浏览历史',
-                          message: searching
-                              ? '换个关键词，或切换到另一分类再试'
-                              : null,
-                          icon: searching
-                              ? FrostedGlyphs.search
-                              : FrostedGlyphs.clock,
-                        )
-                      : ListView.separated(
-                          keyboardDismissBehavior:
-                              ScrollViewKeyboardDismissBehavior.onDrag,
-                          padding: EdgeInsets.fromLTRB(
-                            14,
-                            4,
-                            14,
-                            MediaQuery.paddingOf(context).bottom + 24,
-                          ),
-                          itemCount: _items.length,
-                          separatorBuilder: (_, _) =>
-                              const SizedBox(height: 8),
-                          itemBuilder: (context, idx) {
-                            final item = _items[idx];
+                itemCount: _items.length + (searching ? 1 : 0),
+                separatorBuilder: (_, _) => const SizedBox(height: 8),
+                itemBuilder: (context, rawIdx) {
+                  if (searching && rawIdx == 0) {
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 0, 4, 2),
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Text(
+                          '找到 ${_items.length} 条匹配记录',
+                          style: AppTextStyle.caption1
+                              .of(context)
+                              .copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                      ),
+                    );
+                  }
+                  final idx = searching ? rawIdx - 1 : rawIdx;
+                  final item = _items[idx];
                             return FrostedCard(
                               onPressed: () {
                                 if (item.type == 1) {
@@ -275,9 +271,6 @@ class _HistoryPageState extends State<HistoryPage> {
                             );
                           },
                         ),
-            ),
-          ],
-        ),
       ),
     );
   }

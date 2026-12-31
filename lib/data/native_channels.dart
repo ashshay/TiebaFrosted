@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io' show Platform, Process;
+import 'dart:io' show File, Platform, Process;
 
 import 'package:app_links/app_links.dart';
 import 'package:flutter/services.dart';
@@ -18,6 +18,7 @@ abstract final class NativeChannels {
   static const _share = MethodChannel('frosted/share');
   static const _official = MethodChannel('frosted/official');
   static const _scheduler = MethodChannel('frosted/scheduler');
+  static const _okSign = MethodChannel('frosted/oksign');
   static const _screen = MethodChannel('frosted/screen');
   static const _system = MethodChannel('frosted/system');
   static const _deepLink = EventChannel('frosted/deeplink');
@@ -49,6 +50,35 @@ abstract final class NativeChannels {
   /// widget 测试跑在 Windows 机器上时，前者是 android、后者是 true，用后者会让
   /// Cookie 读取在测试里走 WebView2 分支，把 mock 掉的通道绕过去。
   static bool get isDesktop => frostedIsDesktop;
+
+  static bool? _isHarmonyOrHuaweiCache;
+
+  /// 同步读取已缓存的鸿蒙/华为设备判定；桌面或非 Android 直接返回 `false`，
+  /// 尚未完成探测的 Android 环境返回 `null`。
+  static bool? get isHarmonyOrHuaweiCached {
+    if (isDesktop || !Platform.isAndroid) return false;
+    return _isHarmonyOrHuaweiCache;
+  }
+
+  /// 检测当前 Android 设备是否为鸿蒙（HarmonyOS / 兼容容器）或华为/荣耀设备。
+  ///
+  /// 供视频播放器与 WebView 规避麒麟/鸿蒙硬件渲染与 Impeller
+  /// `SurfaceProducer`/`SurfaceTexture` 缓冲协商冲突。
+  static Future<bool> isHarmonyOrHuawei() async {
+    final cached = _isHarmonyOrHuaweiCache;
+    if (cached != null) return cached;
+    if (isDesktop || !Platform.isAndroid) return false;
+    try {
+      final result =
+          await _system.invokeMethod<bool>('isHarmonyOrHuawei') ?? false;
+      _isHarmonyOrHuaweiCache = result;
+      return result;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
 
   static Future<Map<String, String>> readCookies() async {
     if (isDesktop) return _desktopReadCookies();
@@ -208,6 +238,114 @@ abstract final class NativeChannels {
           // 忽略单条失败：整份 Cookie 里通常还有别的能用
         }
       }
+    }
+  }
+
+  /// 在 Android / iOS 端对即将上传的图片做压缩与格式归一化（非原图或超限时转为 JPEG）。
+  ///
+  /// GIF 动图与未超限的原图直接原样返回；桌面或通道不可用时安全退回原文件。
+  static Future<({String path, int width, int height})> compressImageForUpload(
+    File file, {
+    required int width,
+    required int height,
+    required bool saveOrigin,
+  }) async {
+    final path = file.path;
+    if (isDesktop || (!Platform.isAndroid && !Platform.isIOS)) {
+      return (path: path, width: width, height: height);
+    }
+    try {
+      final raw = await _media.invokeMapMethod<String, dynamic>(
+        'compressImage',
+        {
+          'path': path,
+          'saveOrigin': saveOrigin,
+          'maxBytes': saveOrigin ? 10 * 1024 * 1024 : 5 * 1024 * 1024,
+        },
+      );
+      if (raw == null) return (path: path, width: width, height: height);
+      final outPath = raw['path'] as String?;
+      if (outPath == null || outPath.isEmpty) {
+        return (path: path, width: width, height: height);
+      }
+      final outW = (raw['width'] as num?)?.toInt() ?? width;
+      final outH = (raw['height'] as num?)?.toInt() ?? height;
+      return (
+        path: outPath,
+        width: outW > 0 ? outW : width,
+        height: outH > 0 ? outH : height,
+      );
+    } on MissingPluginException {
+      return (path: path, width: width, height: height);
+    } on PlatformException {
+      return (path: path, width: width, height: height);
+    }
+  }
+
+  /// 启动 Android 一键签到前台保活服务（`dataSync`），返回是否成功启动。
+  /// 桌面 / iOS / 通道不可用或系统拒绝时返回 `false`，由 Dart 侧降级为普通进度通知。
+  static Future<bool> startOkSignService({
+    required String title,
+    required String body,
+    int current = 0,
+    int total = 0,
+    bool indeterminate = true,
+    int? accent,
+  }) async {
+    if (isDesktop || !Platform.isAndroid) return false;
+    try {
+      return await _okSign.invokeMethod<bool>('start', {
+            'title': title,
+            'body': body,
+            'current': current,
+            'total': total,
+            'indeterminate': indeterminate,
+            'accent': ?accent,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// 更新 Android 一键签到前台服务通知栏进度。
+  static Future<bool> updateOkSignService({
+    required String title,
+    required String body,
+    int current = 0,
+    int total = 0,
+    bool indeterminate = false,
+    int? accent,
+  }) async {
+    if (isDesktop || !Platform.isAndroid) return false;
+    try {
+      return await _okSign.invokeMethod<bool>('update', {
+            'title': title,
+            'body': body,
+            'current': current,
+            'total': total,
+            'indeterminate': indeterminate,
+            'accent': ?accent,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// 停止 Android 一键签到前台保活服务（并移除常驻进度通知）。
+  static Future<bool> stopOkSignService() async {
+    if (isDesktop || !Platform.isAndroid) return false;
+    try {
+      return await _okSign.invokeMethod<bool>('stop') ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
     }
   }
 

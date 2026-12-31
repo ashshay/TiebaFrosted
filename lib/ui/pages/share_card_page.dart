@@ -198,7 +198,7 @@ class _ShareCardPageState extends State<ShareCardPage> {
 
     return FrostedPage(
       title: isComment ? '评论图片分享' : '生成分享卡片',
-      foot: FrostedBlurBar(
+      foot: FrostedGlassBar(
         isBottomBar: true,
         child: Padding(
           padding: EdgeInsets.fromLTRB(

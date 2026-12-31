@@ -113,6 +113,10 @@ class _WebPageState extends State<WebPage> {
         onTitleChanged: (title) {
           if (mounted) setState(() => _title = title);
         },
+        onError: (error) {
+          if (!mounted || !error.isMainFrame) return;
+          showFrostedToast(context, error.message, level: BannerLevel.error);
+        },
         onPageFinished: (url) async {
           final scheme = urlSchemeOf(url);
           if (scheme == 'http' || scheme == 'https') {

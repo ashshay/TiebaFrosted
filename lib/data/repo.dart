@@ -137,12 +137,52 @@ class TiebaRepo {
     return sortFollowedForums(list, applyPins ? store.topForums : const {});
   }
 
+  static const int _personalizedRefreshBatches = 3;
+  static const int _concernRefreshPages = 2;
+
+  /// 获取个性化推荐流。
+  ///
+  /// 贴吧服务端 `excellent/personalized` 会忽略较大的 `page_thread_count`，
+  /// 单次请求稳定只回约 11–12 条；刷新时并发拉取 3 批并按 `effectiveId` 去重，
+  /// 将单次刷新条数提升至约 25–30 条，且任一批成功即正常返回。
   Future<List<TiebaThread>> getPersonalized({
     int loadType = 1,
     int page = 1,
   }) async {
-    final res = await api.personalized(loadType: loadType, page: page);
-    return filterThreads(res.threads);
+    if (loadType != 1 || _personalizedRefreshBatches <= 1) {
+      final res = await api.personalized(loadType: loadType, page: page);
+      return filterThreads(res.threads);
+    }
+    Object? firstError;
+    StackTrace? firstStack;
+    final futures = [
+      for (var i = 0; i < _personalizedRefreshBatches; i++)
+        api
+            .personalized(loadType: loadType, page: page + i)
+            .then<PersonalizedPageResult?>((res) => res)
+            .catchError((Object error, StackTrace stack) {
+              firstError ??= error;
+              firstStack ??= stack;
+              return null;
+            }),
+    ];
+    final results = await Future.wait(futures);
+    final merged = <TiebaThread>[];
+    final seen = <int>{};
+    var anyOk = false;
+    for (final res in results) {
+      if (res == null) continue;
+      anyOk = true;
+      for (final thread in res.threads) {
+        if (seen.add(thread.effectiveId)) {
+          merged.add(thread);
+        }
+      }
+    }
+    if (!anyOk && firstError != null) {
+      Error.throwWithStackTrace(firstError!, firstStack ?? StackTrace.current);
+    }
+    return filterThreads(merged);
   }
 
   /// 上报推荐流「不感兴趣」负反馈；未登录时由调用方直接本地隐藏即可。
@@ -163,16 +203,57 @@ class TiebaRepo {
     int lastRequestUnix = 0,
     int loadType = 1,
   }) async {
-    final res = await api.userLikeFeed(
+    final first = await api.userLikeFeed(
       pageTag: pageTag,
       lastRequestUnix: lastRequestUnix,
       loadType: loadType,
     );
+    if (loadType != 1 ||
+        pageTag.isNotEmpty ||
+        !first.hasMore ||
+        first.threads.isEmpty) {
+      return ConcernPageResult(
+        threads: filterThreads(first.threads),
+        pageTag: first.pageTag,
+        hasMore: first.hasMore,
+        requestUnix: first.requestUnix,
+      );
+    }
+    final merged = <TiebaThread>[];
+    final seen = <int>{};
+    for (final thread in first.threads) {
+      if (seen.add(thread.effectiveId)) merged.add(thread);
+    }
+    var currentTag = first.pageTag;
+    var currentUnix = first.requestUnix;
+    var hasMore = first.hasMore;
+    for (var i = 1; i < _concernRefreshPages && hasMore; i++) {
+      if (currentTag.isEmpty && currentUnix == 0) break;
+      try {
+        final next = await api.userLikeFeed(
+          pageTag: currentTag,
+          lastRequestUnix: currentUnix,
+          loadType: 2,
+        );
+        if (next.threads.isEmpty) {
+          hasMore = false;
+          break;
+        }
+        for (final thread in next.threads) {
+          if (seen.add(thread.effectiveId)) merged.add(thread);
+        }
+        currentTag = next.pageTag;
+        currentUnix = next.requestUnix;
+        hasMore = next.hasMore;
+      } on Object {
+        break;
+      }
+    }
     return ConcernPageResult(
-      threads: filterThreads(res.threads),
-      pageTag: res.pageTag,
-      hasMore: res.hasMore,
-      requestUnix: res.requestUnix,
+      threads: filterThreads(merged),
+      pageTag: currentTag,
+      hasMore: hasMore,
+      requestUnix: currentUnix,
     );
   }
 
@@ -453,6 +534,15 @@ class TiebaRepo {
       String forumName,
       String status,
     )? onProgress,
+    void Function(
+      int accountIndex,
+      int accountCount,
+      String accountName,
+      int forumCurrent,
+      int forumTotal,
+      String forumName,
+      String status,
+    )? onForumProgress,
   }) async {
     final accounts = [
       for (final a in store.accounts)
@@ -487,13 +577,18 @@ class TiebaRepo {
         final r = await okSignAll(
           apiOverride: scopedApi,
           persistFailed: acc.uid == store.activeUid,
-          onProgress: (_, _, forum, status) => onProgress?.call(
-            i + 1,
-            accounts.length,
-            name,
-            forum,
-            status,
-          ),
+          onProgress: (cur, total, forum, status) {
+            onProgress?.call(i + 1, accounts.length, name, forum, status);
+            onForumProgress?.call(
+              i + 1,
+              accounts.length,
+              name,
+              cur,
+              total,
+              forum,
+              status,
+            );
+          },
         );
         results.add((
           accountName: name,
@@ -918,15 +1013,39 @@ class TiebaRepo {
     bool? saveOrigin,
     int? waterType,
     void Function(double progress)? onProgress,
-  }) => api.uploadPicture(
-    file: file,
-    forumName: forumName,
-    width: width,
-    height: height,
-    saveOrigin: saveOrigin ?? settings.loadOriginImage,
-    waterType: waterType ?? settings.picWatermarkType,
-    onProgress: onProgress,
-  );
+  }) async {
+    final effectiveOrigin = saveOrigin ?? settings.loadOriginImage;
+    final effectiveWater = waterType ?? settings.picWatermarkType;
+    final prepared = await NativeChannels.compressImageForUpload(
+      file,
+      width: width,
+      height: height,
+      saveOrigin: effectiveOrigin,
+    );
+    final isTemp = prepared.path != file.path;
+    final uploadFile = isTemp ? File(prepared.path) : file;
+    try {
+      return await _write(
+        (_) => api.uploadPicture(
+          file: uploadFile,
+          forumName: forumName,
+          width: prepared.width,
+          height: prepared.height,
+          saveOrigin: effectiveOrigin,
+          waterType: effectiveWater,
+          onProgress: onProgress,
+        ),
+      );
+    } finally {
+      if (isTemp) {
+        try {
+          if (uploadFile.existsSync()) await uploadFile.delete();
+        } on Object {
+          // 忽略临时压缩文件清理失败
+        }
+      }
+    }
+  }
 
   Future<void> votePoll({
     required int forumId,

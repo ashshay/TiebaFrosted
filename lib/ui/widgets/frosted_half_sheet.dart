@@ -939,6 +939,44 @@ class _FrostedHalfSheetHostState<T> extends State<_FrostedHalfSheetHost<T>>
                                   ),
                                 ),
                               ]
+                            : !isM3 && LiquidGlassScope.of(context)
+                            ? [
+                                // Prism 液态玻璃：复用弹出菜单/弹窗玻璃材质，保证文字可视度。
+                                Positioned(
+                                  left: 0,
+                                  right: 0,
+                                  top: 0,
+                                  bottom: -_overshootSkirt,
+                                  child: LiquidGlass(
+                                    key: const ValueKey(
+                                      'frosted-half-sheet-card',
+                                    ),
+                                    style: LiquidGlassStyle.alert(scheme),
+                                    borderRadius: BorderRadius.vertical(
+                                      top: Radius.circular(topCorner),
+                                    ),
+                                    shadows: [
+                                      BoxShadow(
+                                        color: shadowColor,
+                                        blurRadius: 28,
+                                        offset: const Offset(0, -4),
+                                      ),
+                                    ],
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(
+                                        bottom: _overshootSkirt,
+                                      ),
+                                      child: Listener(
+                                        behavior: HitTestBehavior.opaque,
+                                        child: Opacity(
+                                          opacity: contentOpacity,
+                                          child: child,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ]
                             : [
                                 // 底部过冲裙边：当面板因欠阻尼弹簧向上微过冲时填满底缘，永不露底缝。
                                 Positioned(

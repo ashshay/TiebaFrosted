@@ -71,24 +71,21 @@ class _NoticeCenterPageState extends State<NoticeCenterPage> {
         if (center.unreadCount > 0)
           TextButton(onPressed: center.markAllSeen, child: const Text('全部已读')),
       ],
-      body: Column(
-        children: [
-          SizedBox(height: pageTopInset(context)),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: FrostedSegmentedControl<_Filter>(
-              value: _filter,
-              onChanged: (value) => setState(() => _filter = value),
-              segments: const [
-                (_Filter.all, '全部'),
-                (_Filter.reply, '回复'),
-                (_Filter.like, '点赞'),
-                (_Filter.at, '@提到'),
-              ],
-            ),
-          ),
-          Expanded(child: _body(context, center, items)),
-        ],
+      body: FrostedFloatingTabBody(
+        tabHeight: FrostedSegmentedControl.height,
+        horizontalPadding: 16,
+        tabBar: FrostedSegmentedControl<_Filter>(
+          value: _filter,
+          glass: true,
+          onChanged: (value) => setState(() => _filter = value),
+          segments: const [
+            (_Filter.all, '全部'),
+            (_Filter.reply, '回复'),
+            (_Filter.like, '点赞'),
+            (_Filter.at, '@提到'),
+          ],
+        ),
+        bodyBuilder: (context, topInset) => _body(context, center, items, topInset),
       ),
     );
   }
@@ -97,6 +94,7 @@ class _NoticeCenterPageState extends State<NoticeCenterPage> {
     BuildContext context,
     NoticeCenter center,
     List<NoticeItem> items,
+    double topInset,
   ) {
     if (items.isEmpty) {
       if (center.loading) return const FrostedLoading(label: '正在读通知…');
@@ -106,13 +104,13 @@ class _NoticeCenterPageState extends State<NoticeCenterPage> {
       );
       return FrostedRefresh(
         onRefresh: () => center.refresh(announce: false),
-        topInset: 8,
+        topInset: topInset,
         child: LayoutBuilder(
           builder: (context, constraints) => SingleChildScrollView(
             physics: const AlwaysScrollableScrollPhysics(
               parent: ClampingScrollPhysics(),
             ),
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            padding: EdgeInsets.fromLTRB(16, topInset, 16, 24),
             child: ConstrainedBox(
               constraints: BoxConstraints(
                 minHeight: (constraints.maxHeight - 32).clamp(
@@ -142,11 +140,11 @@ class _NoticeCenterPageState extends State<NoticeCenterPage> {
     }
     return FrostedRefresh(
       onRefresh: () => center.refresh(announce: false),
-      topInset: 8,
+      topInset: topInset,
       child: ListView.separated(
         padding: EdgeInsets.fromLTRB(
           14,
-          4,
+          topInset,
           14,
           24 + MediaQuery.paddingOf(context).bottom,
         ),

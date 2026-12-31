@@ -247,10 +247,14 @@ class CardPageRoute<T> extends PageRoute<T>
   @override
   final bool reduceMotion;
 
+  @override
+  final bool avoidPlatformViewEffects;
+
   CardPageRoute({
     required this.builder,
     this.dragBackEnabled = true,
     this.reduceMotion = false,
+    this.avoidPlatformViewEffects = false,
     super.settings,
   });
 

@@ -10,6 +10,7 @@ import '../core/links.dart';
 import '../data/local_db.dart';
 import '../data/models.dart';
 import '../data/native_channels.dart';
+import '../data/oksign_controller.dart';
 import '../data/oksign_notifier.dart';
 import '../data/repo.dart';
 import '../data/settings.dart';
@@ -466,9 +467,14 @@ Future<void> openVideoPlayer(
   BuildContext context, {
   required String videoUrl,
   String title = '视频播放',
+  bool initialFullscreen = false,
 }) => pushPage(
   context,
-  VideoPage(videoUrl: videoUrl, title: title),
+  VideoPage(
+    videoUrl: videoUrl,
+    title: title,
+    initialFullscreen: initialFullscreen,
+  ),
   // 播放器是沉浸式的整页黑底画布，不进限宽内容列。
   capped: false,
 );
@@ -480,11 +486,21 @@ Future<void> openVideoPlayer(
 /// 会把验证码的拖动直接吃成返回，人被弹回上一页、登录页的进度也全丢。
 /// 需要退出时用左上角返回箭头或系统返回键。
 Future<bool?> openLogin(BuildContext context, {bool fresh = false}) =>
-    pushPage<bool>(context, LoginPage(fresh: fresh), dragBack: false);
+    pushPage<bool>(
+      context,
+      LoginPage(fresh: fresh),
+      dragBack: false,
+      avoidPlatformViewEffects: true,
+    );
 
 Future<void> openWeb(BuildContext context, String url, {String? title}) =>
     // 同理：内置浏览器里的横向拖动（滑块、图片、站内控件）不该被识别成返回。
-    pushPage(context, WebPage(url: url, initialTitle: title), dragBack: false);
+    pushPage(
+      context,
+      WebPage(url: url, initialTitle: title),
+      dragBack: false,
+      avoidPlatformViewEffects: true,
+    );
 
 Future<void> openSettings(BuildContext context) =>
     pushPage(context, const SettingsPage());
@@ -841,56 +857,257 @@ Future<bool> _ensureWritableSession(
   }
 }
 
-bool _okSignRunning = false;
+/// 展示实时一键签到进度弹窗（点击正在运行中的签到按钮时打开）。
+Future<void> showOkSignProgressDialog(BuildContext context) {
+  return showFloatingDialog<void>(
+    context: context,
+    child: ListenableBuilder(
+      listenable: okSignController,
+      builder: (context, _) {
+        final ctrl = okSignController;
+        final scheme = context.colorScheme;
+        final frac = ctrl.progress;
+        final headline = ctrl.running ? ctrl.headline : '签到已完成';
+        final detail = ctrl.running
+            ? [
+                if (ctrl.isAllAccounts && ctrl.accountName.isNotEmpty)
+                  ctrl.accountName,
+                if (ctrl.forum.isNotEmpty) ctrl.forum,
+                if (ctrl.status.isNotEmpty) ctrl.status,
+              ].join(' · ')
+            : (ctrl.lastSummary.isNotEmpty ? ctrl.lastSummary : '本次签到已结束');
+        return AlertDialog(
+          title: headline,
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('收起'),
+            ),
+          ],
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (ctrl.running) ...[
+                if (frac != null)
+                  LinearProgressIndicator(value: frac)
+                else
+                  Row(
+                    children: [
+                      const ActivityIndicator(size: 16),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '正在获取贴吧列表…',
+                          style: AppTextStyle.caption1
+                              .of(context)
+                              .copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                      ),
+                    ],
+                  ),
+                const SizedBox(height: 8),
+              ],
+              Text(
+                detail.isNotEmpty ? detail : '正在签到…',
+                style: AppTextStyle.subheadline
+                    .of(context)
+                    .copyWith(color: scheme.onSurfaceVariant),
+              ),
+              if (ctrl.running && ctrl.total > 0) ...[
+                const SizedBox(height: 4),
+                Text(
+                  '${ctrl.current}/${ctrl.total}（${(frac! * 100).round()}%）',
+                  style: AppTextStyle.caption1
+                      .of(context)
+                      .copyWith(color: scheme.primary),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    ),
+  );
+}
 
-/// 顶栏「一键签到」：点一下直接全签，进度与结果落在通知栏，
-/// 与 TiebaLite 的 `OKSignService` 一致。
+/// 长按首页 / 动态页一键签到按钮时选择「仅当前账号」或「全部账号」。
+Future<void> showOkSignModeSheet(BuildContext context) async {
+  if (okSignController.running) {
+    await showOkSignProgressDialog(context);
+    return;
+  }
+  final store = context.read<FrostedStore>();
+  final validAccounts = store.accounts.where((a) => a.bduss.isNotEmpty).length;
+  if (validAccounts <= 1) {
+    await runOneClickOkSign(context, allAccounts: false);
+    return;
+  }
+  final pick = await showFrostedChoices<bool>(
+    context,
+    title: '选择签到范围',
+    choices: [
+      const FrostedChoice(value: false, label: '仅签到当前账号'),
+      FrostedChoice(value: true, label: '全部账号一键签到（$validAccounts 个）'),
+    ],
+  );
+  if (pick == null || !context.mounted) return;
+  await runOneClickOkSign(context, allAccounts: pick);
+}
+
+/// 顶栏 / 首页悬浮钮「一键签到」：支持单账号与全部账号，即时反馈并在 Android 上启用前台服务保活。
 ///
-/// 设置 → 账号与内容 →「自动签到与一键全签」仍是同一能力的可视化版本
-/// （带逐吧日志与定时设置），这里是它的快捷入口。
-Future<void> runOneClickOkSign(BuildContext context) async {
-  if (_okSignRunning) {
-    showFrostedToast(context, '签到正在进行中…');
+/// 设置 → 自动签到 里的按钮也复用同一入口与 [okSignController] 并发锁/进度状态。
+Future<void> runOneClickOkSign(
+  BuildContext context, {
+  bool? allAccounts,
+  List<FollowedForum>? retryForums,
+  void Function(String forum, String status)? onLog,
+}) async {
+  if (okSignController.running) {
+    await showOkSignProgressDialog(context);
     return;
   }
   if (!await ensureLoggedIn(context, reason: '登录后即可一键全签')) return;
   if (!context.mounted) return;
 
   final repo = context.read<TiebaRepo>();
+  final store = context.read<FrostedStore>();
+  final settings = context.read<FrostedSettings>();
   final accent = context.colorScheme.primary;
+  final validAccountCount = store.accounts
+      .where((a) => a.bduss.isNotEmpty)
+      .length;
+  final useAll =
+      retryForums == null &&
+      (allAccounts ??
+          (validAccountCount > 1 && settings.okSignAllAccountsOnHome));
 
-  _okSignRunning = true;
-  await okSignNotifier.report(OkSignProgress.starting(), accent: accent);
+  if (!okSignController.tryStart(
+    allAccounts: useAll,
+    accountCount: validAccountCount > 0 ? validAccountCount : 1,
+  )) {
+    await showOkSignProgressDialog(context);
+    return;
+  }
+
+  // 即时反馈：无论通知权限是否开启，用户按下立刻知道已开始执行。
+  showFrostedToast(
+    context,
+    useAll
+        ? '开始为全部账号签到（$validAccountCount 个）…'
+        : (retryForums != null
+              ? '开始重签 ${retryForums.length} 个失败贴吧…'
+              : '开始一键签到…'),
+  );
+
+  final startProgress = OkSignProgress.starting(
+    headline: okSignController.headline,
+    body: useAll ? '正在准备全部账号签到…' : '正在获取关注贴吧列表…',
+  );
+  // Android 上优先用前台服务承接同一个渠道与通知 ID，切后台不容易被系统冻结。
+  final usingFgService = await NativeChannels.startOkSignService(
+    title: startProgress.title,
+    body: startProgress.body,
+    indeterminate: true,
+    accent: accent.toARGB32(),
+  );
+  if (!usingFgService) {
+    await okSignNotifier.report(startProgress, accent: accent);
+  }
+
+  void emitProgress(OkSignProgress progress) {
+    if (usingFgService) {
+      unawaited(
+        NativeChannels.updateOkSignService(
+          title: progress.title,
+          body: progress.body,
+          current: progress.current,
+          total: progress.total,
+          indeterminate: progress.indeterminate,
+          accent: accent.toARGB32(),
+        ),
+      );
+    } else {
+      unawaited(okSignNotifier.report(progress, accent: accent));
+    }
+  }
 
   try {
-    final result = await repo.okSignAll(
-      onProgress: (current, total, forum, status) {
-        // 回调是同步的，通知更新不必阻塞签到节奏；notifier 内部会串行落地，
-        // 通知栏上的进度条只会往前走。
-        unawaited(
-          okSignNotifier.report(
+    String summary;
+    String finishTitle;
+    if (useAll) {
+      final results = await repo.okSignAllAccounts(
+        onForumProgress: (accIdx, accTotal, accName, cur, total, forum, status) {
+          okSignController.update(
+            accountIndex: accIdx,
+            accountCount: accTotal,
+            accountName: accName,
+            current: cur,
+            total: total,
+            forum: forum,
+            status: status,
+          );
+          if (status != '签到中...') {
+            onLog?.call('[$accName] $forum', status);
+          }
+          emitProgress(
+            OkSignProgress.step(
+              headline: '全部签到 [$accIdx/$accTotal]',
+              current: cur,
+              total: total,
+              forum: accName.isNotEmpty ? '$accName · $forum' : forum,
+              status: status,
+            ),
+          );
+        },
+      );
+      final totalSigned = results.fold<int>(0, (sum, r) => sum + r.signed);
+      final totalSkipped = results.fold<int>(0, (sum, r) => sum + r.skipped);
+      final totalFailed = results.fold<int>(0, (sum, r) => sum + r.failed);
+      finishTitle = results.isEmpty ? '全部签到' : '全部签到完成';
+      summary = results.isEmpty
+          ? '没有可签到的已登录账号'
+          : '共 ${results.length} 个账号：成功 $totalSigned，'
+                '已签跳过 $totalSkipped，失败 $totalFailed';
+    } else {
+      final result = await repo.okSignAll(
+        forumsOverride: retryForums,
+        onProgress: (current, total, forum, status) {
+          okSignController.update(
+            current: current,
+            total: total,
+            forum: forum,
+            status: status,
+          );
+          if (status != '签到中...') {
+            onLog?.call(forum, status);
+          }
+          emitProgress(
             OkSignProgress.step(
               current: current,
               total: total,
               forum: forum,
               status: status,
             ),
-            accent: accent,
-          ),
-        );
-      },
-    );
-    final summary = result.total == 0
-        ? '还没有关注任何贴吧'
-        : '共 ${result.total} 吧：成功 ${result.signed}，'
-              '已签跳过 ${result.skipped}，失败 ${result.failed}';
+          );
+        },
+      );
+      finishTitle = result.total == 0 ? '一键签到' : '签到完成';
+      summary = result.total == 0
+          ? '还没有关注任何贴吧'
+          : '共 ${result.total} 吧：成功 ${result.signed}，'
+                '已签跳过 ${result.skipped}，失败 ${result.failed}';
+    }
+
+    if (usingFgService) {
+      await NativeChannels.stopOkSignService();
+    }
     await okSignNotifier.report(
-      OkSignProgress.finished(
-        title: result.total == 0 ? '一键签到' : '签到完成',
-        body: summary,
-      ),
+      OkSignProgress.finished(title: finishTitle, body: summary),
       accent: accent,
     );
+    okSignController.finish(summary);
     if (context.mounted) {
       showFrostedToast(context, summary);
       // 签完让首页重拉关注列表，等级徽章才会转成「已签」的灰底对勾。
@@ -898,15 +1115,17 @@ Future<void> runOneClickOkSign(BuildContext context) async {
     }
   } on Object catch (e) {
     final message = cleanError(e);
+    if (usingFgService) {
+      await NativeChannels.stopOkSignService();
+    }
     await okSignNotifier.report(
       OkSignProgress.finished(title: '签到失败', body: message),
       accent: accent,
     );
+    okSignController.finish('出错：$message');
     if (context.mounted) {
       showFrostedToast(context, message, level: BannerLevel.error);
     }
-  } finally {
-    _okSignRunning = false;
   }
 }
 

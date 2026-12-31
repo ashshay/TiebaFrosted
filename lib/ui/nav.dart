@@ -15,6 +15,7 @@ Future<T?> pushPage<T>(
   Widget page, {
   bool? dragBack,
   bool capped = true,
+  bool avoidPlatformViewEffects = false,
 }) {
   final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
   final isM3 = context.isM3;
@@ -33,6 +34,7 @@ Future<T?> pushPage<T>(
         builder: wrapPage,
         dragBackEnabled: dragBack ?? _dragBackByDefault,
         reduceMotion: reduceMotion,
+        avoidPlatformViewEffects: avoidPlatformViewEffects,
       ),
     );
   }
@@ -41,6 +43,7 @@ Future<T?> pushPage<T>(
       builder: wrapPage,
       dragBackEnabled: dragBack ?? _dragBackByDefault,
       reduceMotion: reduceMotion,
+      avoidPlatformViewEffects: avoidPlatformViewEffects,
     ),
   );
 }
@@ -142,6 +145,7 @@ class _FrostedCardPageRoute<T> extends CardPageRoute<T> {
     required super.builder,
     super.dragBackEnabled,
     super.reduceMotion,
+    super.avoidPlatformViewEffects,
   });
 
   @override

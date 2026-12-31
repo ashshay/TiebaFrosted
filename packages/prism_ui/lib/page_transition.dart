@@ -12,6 +12,26 @@ import 'package:prism_ui/predictive_back.dart';
 import 'package:prism_ui/surface.dart';
 import 'package:prism_ui/theme_data.dart';
 
+/// Supplies a page-sized backdrop widget painted behind a moving translucent
+/// route (for example when a custom global wallpaper is active), preventing the
+/// underlying route's content from bleeding through while sliding or dragging.
+class RouteBackdropScope extends InheritedWidget {
+  const RouteBackdropScope({
+    super.key,
+    required this.builder,
+    required super.child,
+  });
+
+  final WidgetBuilder? builder;
+
+  static WidgetBuilder? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<RouteBackdropScope>()?.builder;
+
+  @override
+  bool updateShouldNotify(RouteBackdropScope oldWidget) =>
+      oldWidget.builder != builder;
+}
+
 /// iOS 27 pushes and pops a page on a critically damped spring of 0.3 s that
 /// sets off at nine times its distance a second, as measured on the simulator.
 final _pushSpring = SpringDescription.withDurationAndBounce(
@@ -120,7 +140,12 @@ mixin CardRouteMixin<T> on ModalRoute<T> {
   /// push and pop springs and lands on the end frame at once.
   bool get reduceMotion => false;
 
-  Color settledFillOf(Color surface) => surface;
+  /// Avoids rounded superellipse clipping and raster snapshots around routes
+  /// hosting native PlatformViews (such as WebView on HarmonyOS/Android).
+  bool get avoidPlatformViewEffects => false;
+
+  Color settledFillOf(Color surface) =>
+      surface.a < 1.0 ? const Color(0x00000000) : surface;
 
   @protected
   SpringDescription get openSpring => _pushSpring;
@@ -208,6 +233,10 @@ mixin CardRouteMixin<T> on ModalRoute<T> {
   // view stays live, as a frozen picture of it would show what it held when
   // last covered, such as a press still fading out, until it settles.
   void _updateMotionSnapshot() {
+    if (avoidPlatformViewEffects) {
+      _motionSnapshot.allowSnapshotting = false;
+      return;
+    }
     final animation = this.animation!;
     final secondary = secondaryAnimation!;
     final dragged = navigator?.userGestureInProgress ?? false;
@@ -410,17 +439,47 @@ mixin CardRouteMixin<T> on ModalRoute<T> {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
+    final surface = SurfaceLevel.page.colorOf(ColorScheme.of(context));
+    final hasTranslucentSurface = surface.a < 1.0;
+    final backdropBuilder = hasTranslucentSurface
+        ? RouteBackdropScope.maybeOf(context)
+        : null;
+    final snapshotted = _snapshotWhileMoving(context, child);
+    final Widget body = !hasTranslucentSurface
+        ? snapshotted
+        : AnimatedBuilder(
+            animation: Listenable.merge([animation, _overdrag]),
+            child: snapshotted,
+            builder: (context, inner) {
+              final moving = !animation.isCompleted || _overdrag.value > 0.0;
+              return Stack(
+                fit: StackFit.passthrough,
+                children: [
+                  if (moving)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: backdropBuilder != null
+                            ? backdropBuilder(context)
+                            : ColoredBox(color: surface.withValues(alpha: 1.0)),
+                      ),
+                    )
+                  else
+                    const SizedBox.shrink(),
+                  inner!,
+                ],
+              );
+            },
+          );
     final transition = _CardTransition(
       animation: animation,
       secondaryAnimation: secondaryAnimation,
       overdrag: _overdrag,
       coveringOverdrag: _coveringOverdrag,
-      radius: cardRadiusOf(context),
-      settledFill: settledFillOf(
-        SurfaceLevel.page.colorOf(ColorScheme.of(context)),
-      ),
+      radius: avoidPlatformViewEffects ? BorderRadius.zero : cardRadiusOf(context),
+      settledFill: settledFillOf(surface),
       receding: _coveredByZoom,
-      child: _snapshotWhileMoving(context, child),
+      hasBackdropWidget: backdropBuilder != null,
+      child: body,
     );
     return switch (this) {
       final DragBackRouteMixin<T> route => route.dragBackDetector(transition),
@@ -462,6 +521,7 @@ class _CardTransition extends SingleChildRenderObjectWidget {
     required this.radius,
     required this.settledFill,
     required this.receding,
+    this.hasBackdropWidget = false,
     super.child,
   });
 
@@ -474,6 +534,15 @@ class _CardTransition extends SingleChildRenderObjectWidget {
   final BorderRadius radius;
   final Color settledFill;
   final ValueListenable<bool> receding;
+  final bool hasBackdropWidget;
+
+  Color _cardSurface(ColorScheme colorScheme) {
+    final raw = SurfaceLevel.page.colorOf(colorScheme);
+    if (raw.a >= 1.0) return raw;
+    return hasBackdropWidget
+        ? const Color(0x00000000)
+        : raw.withValues(alpha: 1.0);
+  }
 
   @override
   RenderObject createRenderObject(BuildContext context) {
@@ -486,7 +555,7 @@ class _CardTransition extends SingleChildRenderObjectWidget {
       radius: radius,
       settledFill: settledFill,
       receding: receding,
-      surface: SurfaceLevel.page.colorOf(colorScheme),
+      surface: _cardSurface(colorScheme),
       backdrop: colorScheme.surfaceContainerLowest,
       shadow: colorScheme.brightness == Brightness.light,
       textDirection: Directionality.of(context),
@@ -508,7 +577,7 @@ class _CardTransition extends SingleChildRenderObjectWidget {
       ..radius = radius
       ..settledFill = settledFill
       ..receding = receding
-      ..surface = SurfaceLevel.page.colorOf(colorScheme)
+      ..surface = _cardSurface(colorScheme)
       ..backdrop = colorScheme.surfaceContainerLowest
       ..shadow = colorScheme.brightness == Brightness.light
       ..textDirection = Directionality.of(context)
@@ -915,12 +984,25 @@ class SharedAxisPageRoute<T> extends PageRoute<T>
     required this.builder,
     this.reduceMotion = false,
     this.dragBackEnabled = true,
+    this.avoidPlatformViewEffects = false,
     super.settings,
   });
 
   final WidgetBuilder builder;
   final bool reduceMotion;
   final bool dragBackEnabled;
+  final bool avoidPlatformViewEffects;
+  SharedAxisPageRoute<dynamic>? _nextSharedAxis;
+
+  bool get _isBackGestureActive => isDragBackActive || predictiveInProgress;
+
+  @override
+  void didChangeNext(Route<dynamic>? nextRoute) {
+    _nextSharedAxis = nextRoute is SharedAxisPageRoute<dynamic>
+        ? nextRoute
+        : null;
+    super.didChangeNext(nextRoute);
+  }
 
   @override
   bool get maintainState => true;
@@ -986,21 +1068,48 @@ class SharedAxisPageRoute<T> extends PageRoute<T>
       begin: Offset.zero,
       end: const Offset(-0.04, 0),
     ).animate(exit);
+    final surface = SurfaceLevel.page.colorOf(ColorScheme.of(context));
+    final hasTranslucentSurface = surface.a < 1.0;
+    final backdropBuilder = hasTranslucentSurface
+        ? RouteBackdropScope.maybeOf(context)
+        : null;
     final content = AnimatedBuilder(
       animation: Listenable.merge([animation, secondaryAnimation]),
       child: child,
       builder: (context, inner) {
         // A system predictive gesture and an in-app drag share one geometry:
         // both arrive here as a controller value below 1.
-        final dragging = isDragBackActive || predictiveInProgress;
+        final dragging = _isBackGestureActive;
+        final coveredByDrag = _nextSharedAxis?._isBackGestureActive ?? false;
         final p = (1.0 - animation.value).clamp(0.0, 1.0);
         final rtl = Directionality.of(context) == TextDirection.rtl;
         final dx = dragging ? (rtl ? -1.0 : 1.0) * 28.0 * p : 0.0;
-        final scale = dragging ? 1.0 - 0.10 * p : 1.0;
-        final radius = dragging
+        final scale = (dragging && !avoidPlatformViewEffects)
+            ? 1.0 - 0.10 * p
+            : 1.0;
+        final radius = (dragging && !avoidPlatformViewEffects)
             ? BorderRadius.circular(28.0 * p)
             : BorderRadius.zero;
-        final fade = dragging ? 1.0 : enter.value;
+        // 启用自定义背景图时，非拖拽推入/弹出按 M3 Shared Axis X 规范做
+        // 先退后进（0→0.35 退场、0.30→1.0 进场），避免两页半透明文字叠影。
+        final double enterFade;
+        if (dragging || avoidPlatformViewEffects) {
+          enterFade = 1.0;
+        } else if (hasTranslucentSurface) {
+          enterFade = ((enter.value - 0.30) / 0.70).clamp(0.0, 1.0);
+        } else {
+          enterFade = enter.value;
+        }
+        final double exitFade;
+        if (coveredByDrag ||
+            avoidPlatformViewEffects ||
+            !hasTranslucentSurface ||
+            exit.value <= 0.0) {
+          exitFade = 1.0;
+        } else {
+          exitFade = (1.0 - exit.value / 0.35).clamp(0.0, 1.0);
+        }
+        final combinedOpacity = (enterFade * exitFade).clamp(0.0, 1.0);
         // 底层页保持不透明并叠加轻柔压暗遮罩，避免预测性返回拖拽初期露出黑底窗口。
         final scrimAlpha = (0.12 * exit.value).clamp(0.0, 0.12);
         return SlideTransition(
@@ -1021,7 +1130,29 @@ class SharedAxisPageRoute<T> extends PageRoute<T>
                         position: dragging
                             ? const AlwaysStoppedAnimation(Offset.zero)
                             : slideIn,
-                        child: Opacity(opacity: fade, child: inner),
+                        child: Opacity(
+                          opacity: combinedOpacity,
+                          child: Stack(
+                            fit: StackFit.passthrough,
+                            children: [
+                              if (dragging && hasTranslucentSurface)
+                                Positioned.fill(
+                                  child: IgnorePointer(
+                                    child: backdropBuilder != null
+                                        ? backdropBuilder(context)
+                                        : ColoredBox(
+                                            color: surface.withValues(
+                                              alpha: 1.0,
+                                            ),
+                                          ),
+                                  ),
+                                )
+                              else
+                                const SizedBox.shrink(),
+                              inner!,
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                   ),

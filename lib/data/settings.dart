@@ -433,6 +433,7 @@ class FrostedSettings extends ChangeNotifier {
   int autoSignHour = 9;
   int autoSignMinute = 0;
   bool okSignUseOfficial = true;
+  bool okSignAllAccountsOnHome = false;
   String autoSignLastDate = '';
   String autoSignLastSummary = '';
   List<Map<String, Object?>> okSignLastFailed = const [];
@@ -686,6 +687,7 @@ class FrostedSettings extends ChangeNotifier {
     autoSignHour = _readInt('auto_sign_hour', 9).clamp(0, 23);
     autoSignMinute = _readInt('auto_sign_minute', 0).clamp(0, 59);
     okSignUseOfficial = _readBool('oksign_use_official', true);
+    okSignAllAccountsOnHome = _readBool('oksign_all_accounts_on_home', false);
     autoSignLastDate = _readString('auto_sign_last_date', '');
     autoSignLastSummary = _readString('auto_sign_last_summary', '');
     final rawFailed = _readString('oksign_last_failed', '');
@@ -1496,6 +1498,13 @@ class FrostedSettings extends ChangeNotifier {
     okSignUseOfficial = value;
     notifyListeners();
     await _prefs.setBool('oksign_use_official', value);
+  }
+
+  Future<void> setOkSignAllAccountsOnHome(bool value) async {
+    if (okSignAllAccountsOnHome == value) return;
+    okSignAllAccountsOnHome = value;
+    notifyListeners();
+    await _prefs.setBool('oksign_all_accounts_on_home', value);
   }
 
   Future<void> setOkSignLastFailed(List<Map<String, Object?>> forums) async {

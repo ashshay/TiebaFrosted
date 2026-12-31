@@ -9,10 +9,38 @@ library;
 import 'dart:typed_data';
 
 final RegExp _firstGifQueryParam = RegExp(r'(?:[?&])first_gif=1(?:&|$)');
+final RegExp _tiebaStaticNoGifParam = RegExp(
+  r'(?:[;,]|%3b|%2c)g(?:=|%3d)0(?:[/,;?&#]|%3b|%2c|$)',
+);
+final RegExp _tiebaFullGifResizeParam = RegExp(
+  r'(?:^|[/,;])w(?:=|%3d)1920(?:;|%3b)q(?:=|%3d)100(?:[/,;?&#]|$)',
+);
 
 /// 地址是否显式要求服务端只返回 GIF 的静态首帧（例如 `first_gif=1`）。
 bool isStaticGifPreviewUrl(String url) =>
     _firstGifQueryParam.hasMatch(url.toLowerCase());
+
+/// 地址是否带贴吧 CDN 的 `g=0` / `%3Bg%3D0` 禁用动图参数。
+///
+/// 注意：贴吧对**静态图**的 `big_pic` / `dynamic_pic` / `cdn_src` 同样会带 `g=0`，
+/// 因此不能单独用它跳过所有缩略图（否则静态图会被放大 5–36 倍）；应仅配合
+/// [isLikelyTiebaAnimatedUrl] 或在原图回退时使用。
+bool isTiebaStaticFirstFrameUrl(String url) =>
+    _tiebaStaticNoGifParam.hasMatch(url.toLowerCase());
+
+/// 地址是否符合贴吧实测的「`.jpg` 壳真动图」CDN 变体（`w=1920;q=100`）。
+///
+/// 线上 `frs/page`、`personalized`、`pb/page` 对 GIF 下发的 URL 均以 `.jpg` 结尾且不含
+/// `format=gif` / `ftp=gif`：`big_pic` / `dynamic_pic` 带 `g=0` 返回静态 JPEG 首帧，
+/// 而 `src_pic` / `big_cdn_src` 为 `w%3D1920%3Bq%3D100` 并返回真实 `GIF89a` 字节。
+bool isLikelyTiebaAnimatedUrl(String url) {
+  final lower = url.toLowerCase();
+  if (_firstGifQueryParam.hasMatch(lower) ||
+      _tiebaStaticNoGifParam.hasMatch(lower)) {
+    return false;
+  }
+  return _tiebaFullGifResizeParam.hasMatch(lower);
+}
 
 /// 地址看着像动图（GIF / 带 `format=gif` 的 CDN 路径，且不是 `first_gif=1` 首帧）。
 ///
@@ -27,13 +55,20 @@ bool looksAnimatedImageUrl(String url) {
 }
 
 /// 从候选地址里挑一个展示地址：
-/// 先看有没有动图，有就取排在最前面的那个；否则若候选里出现 `first_gif=1`
-/// 首帧标记，则避开首帧改取非首帧地址；再退回「第一个非空」的旧行为。
+/// 先看有没有明确动图（`.gif` / `format=gif` / `ftp=gif`）；
+/// 其次看有没有贴吧 `.jpg` 壳动图变体（`w=1920;q=100`），避免被带 `g=0` 的静态首帧顶掉；
+/// 否则若候选里出现 `first_gif=1` 首帧标记，则避开首帧改取非首帧地址；
+/// 再退回「第一个非空」的旧行为（普通静态图不受影响）。
 ///
 /// [candidates] 按调用方原本的优先级排列，所以非动图场景与改造前逐字节一致。
 String pickImageUrl(List<String> candidates) {
   for (final candidate in candidates) {
     if (candidate.isNotEmpty && looksAnimatedImageUrl(candidate)) {
+      return candidate;
+    }
+  }
+  for (final candidate in candidates) {
+    if (candidate.isNotEmpty && isLikelyTiebaAnimatedUrl(candidate)) {
       return candidate;
     }
   }
@@ -62,6 +97,26 @@ String matchAnimatedOrigin({
     if (looksAnimatedImageUrl(origin)) return origin;
     for (final candidate in candidates) {
       if (candidate.isNotEmpty && looksAnimatedImageUrl(candidate)) {
+        return candidate;
+      }
+    }
+    return display;
+  }
+  if (isLikelyTiebaAnimatedUrl(display)) {
+    if (origin.isNotEmpty &&
+        !isStaticGifPreviewUrl(origin) &&
+        !isTiebaStaticFirstFrameUrl(origin)) {
+      return origin;
+    }
+    for (final candidate in candidates) {
+      if (candidate.isNotEmpty && isLikelyTiebaAnimatedUrl(candidate)) {
+        return candidate;
+      }
+    }
+    for (final candidate in candidates) {
+      if (candidate.isNotEmpty &&
+          !isStaticGifPreviewUrl(candidate) &&
+          !isTiebaStaticFirstFrameUrl(candidate)) {
         return candidate;
       }
     }

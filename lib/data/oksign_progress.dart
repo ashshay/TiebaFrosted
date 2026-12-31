@@ -15,6 +15,7 @@ class OkSignProgress {
   const OkSignProgress._({
     required this.title,
     required this.body,
+    this.headline = '',
     this.current = 0,
     this.total = 0,
     this.indeterminate = false,
@@ -22,12 +23,15 @@ class OkSignProgress {
   });
 
   /// 刚开始：关注列表还没到手。
-  factory OkSignProgress.starting({String headline = '一键签到'}) =>
-      OkSignProgress._(
-        title: headline,
-        body: '正在获取关注贴吧列表…',
-        indeterminate: true,
-      );
+  factory OkSignProgress.starting({
+    String headline = '一键签到',
+    String body = '正在获取关注贴吧列表…',
+  }) => OkSignProgress._(
+    title: headline,
+    body: body,
+    headline: headline,
+    indeterminate: true,
+  );
 
   /// 进行到第 [current] 个（共 [total] 个），当前在 [forum] 吧、状态 [status]。
   ///
@@ -50,6 +54,7 @@ class OkSignProgress {
     return OkSignProgress._(
       title: safeTotal > 0 ? '$headline $safeCurrent/$safeTotal' : headline,
       body: detail.isEmpty ? '正在签到…' : detail,
+      headline: headline,
       current: safeCurrent,
       total: safeTotal,
       indeterminate: safeTotal <= 0,
@@ -64,6 +69,9 @@ class OkSignProgress {
 
   final String title;
   final String body;
+
+  /// 当前分组标题（例如「一键签到」或「全部签到 [2/3]」），供多账号切换时重置单调去重。
+  final String headline;
   final int current;
   final int total;
 
@@ -97,6 +105,7 @@ class OkSignProgress {
   bool sameAs(OkSignProgress other) =>
       title == other.title &&
       body == other.body &&
+      headline == other.headline &&
       current == other.current &&
       total == other.total &&
       indeterminate == other.indeterminate &&

@@ -1,9 +1,11 @@
 import 'dart:math' as math;
-import 'dart:ui' show lerpDouble;
+import 'dart:ui' show ImageFilter, lerpDouble;
 
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import '../../data/settings.dart';
+import 'common.dart';
 import 'segmented_capsule.dart';
 
 /// 滚动胶囊标签条里的一项：宽度按文字自适应，选中后可再点一次弹出排序菜单。
@@ -31,6 +33,7 @@ class CapsuleTabStrip<T> extends StatefulWidget {
     required this.tabs,
     required this.value,
     required this.onChanged,
+    this.glass = false,
   });
 
   static const double height = FrostedSegmentedControl.height;
@@ -45,6 +48,9 @@ class CapsuleTabStrip<T> extends StatefulWidget {
   final List<CapsuleTabItem<T>> tabs;
   final T value;
   final ValueChanged<T> onChanged;
+
+  /// 吸顶悬浮时开启，让胶囊底轨跟随 Prism 液态玻璃 / 毛玻璃档位。
+  final bool glass;
 
   @override
   State<CapsuleTabStrip<T>> createState() => _CapsuleTabStripState<T>();
@@ -360,6 +366,16 @@ class _CapsuleTabStripState<T> extends State<CapsuleTabStrip<T>>
       );
     }
 
+    final cfg = readFrostedGlassConfig(context);
+    final useLiquidGlass =
+        widget.glass &&
+        LiquidGlassScope.of(context) &&
+        cfg.blurEffects &&
+        cfg.liquidGlass != LiquidGlassLevel.off;
+    final glassOn =
+        widget.glass && cfg.blurEffects && LiquidGlassScope.of(context);
+    final trackFill = context.raisedSurfaceLevel.colorOf(colorScheme);
+
     Widget strip = LayoutBuilder(
       builder: (context, constraints) {
         _viewportWidth = constraints.maxWidth;
@@ -367,11 +383,19 @@ class _CapsuleTabStripState<T> extends State<CapsuleTabStrip<T>>
           _measureSignature(_viewportWidth, baseStyle, scaler, index),
         );
         final trackHeight = CapsuleTabStrip.height - CapsuleTabStrip.inset * 2;
-        return Container(
+        final track = Container(
           height: CapsuleTabStrip.height,
           padding: const EdgeInsets.all(CapsuleTabStrip.inset),
           decoration: ShapeDecoration(
-            color: context.raisedSurfaceLevel.colorOf(colorScheme),
+            color: useLiquidGlass
+                ? const Color(0x00000000)
+                : glassOn
+                ? trackFill.withValues(
+                    alpha: colorScheme.brightness == Brightness.dark
+                        ? 0.50
+                        : 0.55,
+                  )
+                : trackFill,
             shape: AppShape.full,
           ),
           child: ClipPath(
@@ -429,6 +453,21 @@ class _CapsuleTabStripState<T> extends State<CapsuleTabStrip<T>>
                 },
               ),
             ),
+          ),
+        );
+        if (useLiquidGlass) {
+          return LiquidGlass(
+            style: buildFrostedLiquidGlassStyle(colorScheme, cfg),
+            borderRadius: BorderRadius.circular(CapsuleTabStrip.height / 2),
+            child: track,
+          );
+        }
+        if (!glassOn) return track;
+        return ClipRSuperellipse(
+          borderRadius: BorderRadius.circular(CapsuleTabStrip.height / 2),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+            child: track,
           ),
         );
       },

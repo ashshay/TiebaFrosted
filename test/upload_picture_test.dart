@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tieba_frosted/core/device.dart';
@@ -19,12 +20,14 @@ const _officialBody =
     '"smallPic":{"width":"240","height":"320"}}}';
 
 class _UploadAdapter implements HttpClientAdapter {
-  _UploadAdapter(this.body);
+  _UploadAdapter(this.body, {this.statusCode = 200});
 
   final String body;
+  final int statusCode;
 
   /// 最近一次请求的 multipart 原文，用来断言上传参数。
   String captured = '';
+  Map<String, dynamic> capturedHeaders = const {};
 
   @override
   Future<ResponseBody> fetch(
@@ -32,6 +35,7 @@ class _UploadAdapter implements HttpClientAdapter {
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
   ) async {
+    capturedHeaders = Map<String, dynamic>.of(options.headers);
     final bytes = <int>[];
     if (requestStream != null) {
       await for (final chunk in requestStream) {
@@ -42,7 +46,7 @@ class _UploadAdapter implements HttpClientAdapter {
     captured = utf8.decode(bytes, allowMalformed: true);
     return ResponseBody.fromString(
       body,
-      200,
+      statusCode,
       headers: {
         Headers.contentTypeHeader: ['application/json; charset=utf-8'],
       },
@@ -55,7 +59,9 @@ class _UploadAdapter implements HttpClientAdapter {
 
 TiebaApi _api(_UploadAdapter adapter) => TiebaApi(
   device: TiebaDevice.ephemeral(),
-  dio: Dio()..httpClientAdapter = adapter,
+  dio: Dio(
+    BaseOptions(validateStatus: (status) => status != null && status < 500),
+  )..httpClientAdapter = adapter,
   credentialProvider: () => (
     bduss: '',
     stoken: '',
@@ -124,6 +130,63 @@ void main() {
     await expectLater(
       _api(adapter).uploadPicture(file: imageFile(), forumName: '原神'),
       throwsA(isA<TiebaApiException>()),
+    );
+  });
+
+  test('对齐 TiebaLite：resourceId 使用大写 MD5 且附带官方设备头', () async {
+    final file = imageFile();
+    final expectedMd5 = md5.convert(file.readAsBytesSync()).toString().toUpperCase();
+    final adapter = _UploadAdapter(_officialBody);
+    await _api(adapter).uploadPicture(file: file, forumName: '');
+
+    expect(
+      adapter.captured,
+      contains('name="resourceId"\r\n\r\n${expectedMd5}512000'),
+    );
+    expect(adapter.captured, isNot(contains('name="forum_name"')));
+    expect(adapter.captured, isNot(contains('name="small_flow_fname"')));
+    expect(adapter.capturedHeaders['cuid'], isNotEmpty);
+    expect(adapter.capturedHeaders['cuid_galaxy2'], isNotEmpty);
+    expect(adapter.capturedHeaders.containsKey('cuid_gid'), isTrue);
+    expect(adapter.capturedHeaders['c3_aid'], isNotEmpty);
+    expect(adapter.capturedHeaders['client_logid'], isNotEmpty);
+  });
+
+  test('originPic 宽高为 0 时退回调用方传入的真实宽高，支持 data 包裹', () async {
+    final adapter = _UploadAdapter(
+      '{"error_code":"0","data":{"picId":"tb.1.d","picInfo":{'
+      '"originPic":{"width":"0","height":"0","picUrl":"http://x/y.jpg"}}}}',
+    );
+    final result = await _api(
+      adapter,
+    ).uploadPicture(file: imageFile(), forumName: '原神', width: 900, height: 1200);
+
+    expect(result.picId, 'tb.1.d');
+    expect(result.width, 900);
+    expect(result.height, 1200);
+    expect(result.insertTag, '#(pic,tb.1.d,900,1200)');
+  });
+
+  test('空文件、超限文件与 HTTP 413 给出明确错误', () async {
+    final empty = File('${tmp.path}/empty.jpg')..writeAsBytesSync(const []);
+    await expectLater(
+      _api(_UploadAdapter(_officialBody)).uploadPicture(file: empty, forumName: '原神'),
+      throwsA(isA<TiebaApiException>()),
+    );
+
+    final tooBig = File('${tmp.path}/big.jpg')
+      ..writeAsBytesSync(Uint8List(TiebaApi.maxUploadImageBytes + 1));
+    await expectLater(
+      _api(_UploadAdapter(_officialBody)).uploadPicture(file: tooBig, forumName: '原神'),
+      throwsA(isA<TiebaApiException>()),
+    );
+
+    final adapter413 = _UploadAdapter('<html>413</html>', statusCode: 413);
+    await expectLater(
+      _api(adapter413).uploadPicture(file: imageFile(), forumName: '原神'),
+      throwsA(
+        isA<TiebaApiException>().having((e) => e.code, 'code', 413),
+      ),
     );
   });
 }

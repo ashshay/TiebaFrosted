@@ -423,9 +423,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 切到「消息」一级页签（平板侧栏默认收起成图标态，第 3 项位于 top + 160）
-    final rail = tester.getRect(find.byType(NavigationSidebar));
-    await tester.tapAt(Offset(rail.left + rail.width / 2, rail.top + 160));
+    // 切到「消息」一级页签（平板侧栏紧凑态已直接展示短文字标签）
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationSidebar),
+        matching: find.text('消息'),
+      ),
+    );
     await tester.pumpAndSettle();
 
     // 切到顶部分段胶囊第三段「私信 2」

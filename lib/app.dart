@@ -544,25 +544,31 @@ class _TiebaFrostedAppState extends State<TiebaFrostedApp>
                               builder: (context, armed, _) =>
                                   ValueListenableBuilder<bool>(
                                     valueListenable: _canHandlePopNotifier,
-                                    builder: (context, canPop, _) => Stack(
-                                      fit: StackFit.expand,
-                                      alignment: Alignment.topLeft,
-                                      children: [
-                                        const FrostedAppBackground(),
-                                        // 原生让出边缘时由这里接管；原生可用、无可返回目标、关闭预测性返回或开启减少动效时完全不碰指针。
-                                        PredictiveBackEdgeDetector(
-                                          armed:
-                                              armed &&
-                                              frostedIsAndroid &&
-                                              canPop &&
-                                              slice.predictiveBack &&
-                                              !reduceMotion,
-                                          canFallbackPop: canPop,
-                                          child:
-                                              child ?? const SizedBox.shrink(),
+                                    builder: (context, canPop, _) =>
+                                        RouteBackdropScope(
+                                          builder: (_) =>
+                                              const FrostedAppBackground(),
+                                          child: Stack(
+                                            fit: StackFit.expand,
+                                            alignment: Alignment.topLeft,
+                                            children: [
+                                              const FrostedAppBackground(),
+                                              // 原生让出边缘时由这里接管；原生可用、无可返回目标、关闭预测性返回或开启减少动效时完全不碰指针。
+                                              PredictiveBackEdgeDetector(
+                                                armed:
+                                                    armed &&
+                                                    frostedIsAndroid &&
+                                                    canPop &&
+                                                    slice.predictiveBack &&
+                                                    !reduceMotion,
+                                                canFallbackPop: canPop,
+                                                child:
+                                                    child ??
+                                                    const SizedBox.shrink(),
+                                              ),
+                                            ],
+                                          ),
                                         ),
-                                      ],
-                                    ),
                                   ),
                             ),
                           ),

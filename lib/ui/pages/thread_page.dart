@@ -2414,7 +2414,7 @@ class _BottomReplyBar extends StatelessWidget {
           )
         : null;
 
-    return FrostedBlurBar(
+    return FrostedGlassBar(
       isBottomBar: true,
       child: Padding(
         padding: EdgeInsets.fromLTRB(10, 8, 10, bottom + 8),

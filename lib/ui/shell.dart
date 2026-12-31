@@ -11,6 +11,7 @@ import '../data/dock_tabs.dart';
 import '../data/im_center.dart';
 import '../data/native_channels.dart';
 import '../data/notice_center.dart';
+import '../data/oksign_controller.dart';
 import '../data/oksign_notifier.dart';
 import '../data/repo.dart';
 import '../data/settings.dart';
@@ -417,15 +418,23 @@ class _FrostedShellState extends State<FrostedShell>
   @override
   Widget build(BuildContext context) {
     // 仅订阅主壳关心的最小字段集合，避免进吧历史写入、无关设置调整或顶/底栏显隐触发四栏整树重建。
-    final (:isLoggedIn, :accountKey, :portrait) = context
+    final (:isLoggedIn, :accountKey, :portrait, :accountName) = context
         .select<
           FrostedStore,
-          ({bool isLoggedIn, String accountKey, String portrait})
+          ({
+            bool isLoggedIn,
+            String accountKey,
+            String portrait,
+            String accountName,
+          })
         >(
           (s) => (
             isLoggedIn: s.isLoggedIn,
             accountKey: s.activeUid ?? 'guest',
             portrait: s.isLoggedIn ? (s.currentAccount?.portrait ?? '') : '',
+            accountName: s.isLoggedIn
+                ? (s.currentAccount?.displayName ?? '')
+                : '',
           ),
         );
     final (
@@ -518,13 +527,85 @@ class _FrostedShellState extends State<FrostedShell>
     final messageBadge = totalUnread <= 0
         ? null
         : (totalUnread > 99 ? '99+' : '$totalUnread');
-    final homeFab = _currentTab == DockTab.home && isLoggedIn
-        ? FrostedGlassFab(
-            tooltip: '一键签到',
-            onPressed: () => unawaited(runOneClickOkSign(context)),
-            icon: const GlyphIcon(FrostedGlyphs.calendarCheck, size: 24),
+    final noticeBadge = unreadNotices <= 0
+        ? null
+        : (unreadNotices > 99 ? '99+' : '$unreadNotices');
+    final railLeadingActions = <SidebarAction>[
+      SidebarAction(
+        tooltip: isLoggedIn
+            ? (accountName.isNotEmpty ? accountName : '我的')
+            : '登录账号',
+        label: isLoggedIn
+            ? (accountName.isNotEmpty ? accountName : '我的')
+            : '登录',
+        glyph: FrostedGlyphs.person,
+        icon: isLoggedIn && portrait.isNotEmpty
+            ? Avatar(url: portrait, size: 30)
+            : null,
+        onTap: () {
+          if (!isLoggedIn) {
+            unawaited(openLogin(context));
+            return;
+          }
+          final meIndex = tabs.indexOf(DockTab.me);
+          if (meIndex >= 0) {
+            _onDockSelected(meIndex);
+          } else {
+            unawaited(openSettingsAccount(context));
+          }
+        },
+        onLongPress: isLoggedIn
+            ? () {
+                if (!context.read<FrostedSettings>().quickSwitchAccount) return;
+                if (mounted) unawaited(_quickSwitchAccount());
+              }
+            : null,
+      ),
+      SidebarAction(
+        tooltip: '通知中心',
+        glyph: FrostedGlyphs.bell,
+        badge: noticeBadge,
+        onTap: () => unawaited(openNoticeCenter(context)),
+      ),
+      SidebarAction(
+        tooltip: '搜索',
+        glyph: FrostedGlyphs.search,
+        onTap: () => unawaited(openSearch(context)),
+      ),
+    ];
+    final rawHomeFab = _currentTab == DockTab.home && isLoggedIn
+        ? ListenableBuilder(
+            listenable: okSignController,
+            builder: (context, _) {
+              final running = okSignController.running;
+              final frac = okSignController.progress;
+              final allOnHome = context.select<FrostedSettings, bool>(
+                (s) => s.okSignAllAccountsOnHome,
+              );
+              final accountCount = context.select<FrostedStore, int>(
+                (s) => s.accounts.where((a) => a.bduss.isNotEmpty).length,
+              );
+              final tip = running
+                  ? okSignController.summaryLine
+                  : (allOnHome && accountCount > 1
+                        ? '全部账号一键签到（长按切换）'
+                        : (accountCount > 1 ? '一键签到（长按切换全部账号）' : '一键签到'));
+              return FrostedGlassFab(
+                tooltip: tip,
+                onPressed: () => unawaited(runOneClickOkSign(context)),
+                onLongPress: accountCount > 1
+                    ? () => unawaited(showOkSignModeSheet(context))
+                    : null,
+                icon: running
+                    ? _FabSignProgressIcon(fraction: frac)
+                    : const GlyphIcon(FrostedGlyphs.calendarCheck, size: 24),
+              );
+            },
           )
         : null;
+    final homeFab = rawHomeFab != null && twoPane
+        ? _DetailAwareFab(pane: _detailPane, child: rawHomeFab)
+        : rawHomeFab;
 
     return ListenableBuilder(
       listenable: _detailPane,
@@ -575,6 +656,7 @@ class _FrostedShellState extends State<FrostedShell>
           onSelected: _onDockSelected,
           onDoubleTap: _onNavDoubleTap,
           onLongPress: _onNavLongPress,
+          railLeadingActions: railLeadingActions,
           // 开双栏时不再收窄成内容列：左右两栏本来就各自够窄，
           // 再把整对框进 840 只会浪费平板给的空间。
           capped: !twoPane,
@@ -618,6 +700,100 @@ class _FrostedShellState extends State<FrostedShell>
           dockStyle: dockStyle,
         ),
       ),
+    );
+  }
+}
+
+/// 平板双栏右栏打开详情页时隐藏右下角主壳 FAB，避免遮挡详情页底部回复/排序按钮。
+class _FabSignProgressIcon extends StatelessWidget {
+  const _FabSignProgressIcon({required this.fraction});
+
+  final double? fraction;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = context.colorScheme.onPrimary;
+    if (fraction == null) {
+      return ActivityIndicator(size: 20, color: fg);
+    }
+    return CustomPaint(
+      size: const Size.square(24),
+      painter: _ProgressRingPainter(
+        fraction: fraction!.clamp(0.0, 1.0),
+        color: fg,
+        trackColor: fg.withValues(alpha: 0.28),
+      ),
+    );
+  }
+}
+
+class _ProgressRingPainter extends CustomPainter {
+  const _ProgressRingPainter({
+    required this.fraction,
+    required this.color,
+    required this.trackColor,
+  });
+
+  final double fraction;
+  final Color color;
+  final Color trackColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const stroke = 2.6;
+    final rect = (Offset.zero & size).deflate(stroke / 2);
+    final trackPaint = Paint()
+      ..color = trackColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = stroke
+      ..strokeCap = StrokeCap.round;
+    final valuePaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = stroke
+      ..strokeCap = StrokeCap.round;
+    canvas.drawOval(rect, trackPaint);
+    canvas.drawArc(rect, -1.5707963267948966, fraction * 6.283185307179586, false, valuePaint);
+  }
+
+  @override
+  bool shouldRepaint(_ProgressRingPainter oldDelegate) =>
+      oldDelegate.fraction != fraction ||
+      oldDelegate.color != color ||
+      oldDelegate.trackColor != trackColor;
+}
+
+class _DetailAwareFab extends StatelessWidget {
+  const _DetailAwareFab({required this.pane, required this.child});
+
+  final DetailPaneController pane;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = context.disableAnimations
+        ? Duration.zero
+        : const Duration(milliseconds: 180);
+    return ListenableBuilder(
+      listenable: pane,
+      child: child,
+      builder: (context, fab) {
+        final hidden = pane.hasContent;
+        return IgnorePointer(
+          ignoring: hidden,
+          child: AnimatedOpacity(
+            opacity: hidden ? 0 : 1,
+            duration: duration,
+            curve: Curves.easeOutCubic,
+            child: AnimatedScale(
+              scale: hidden ? 0.85 : 1,
+              duration: duration,
+              curve: Curves.easeOutCubic,
+              child: fab,
+            ),
+          ),
+        );
+      },
     );
   }
 }

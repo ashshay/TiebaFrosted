@@ -456,7 +456,7 @@ void main() {
   });
 
   group('顶栏液态玻璃', () {
-    testWidgets('动态页顶栏的分段胶囊背景带模糊', (tester) async {
+    testWidgets('动态页顶栏的分段胶囊使用液态玻璃材质', (tester) async {
       await _pumpApp(tester);
       await tester.tap(
         find.descendant(
@@ -469,13 +469,13 @@ void main() {
       expect(
         find.descendant(
           of: find.byType(FrostedSegmentedControl<int>),
-          matching: find.byType(BackdropFilter),
+          matching: find.byType(LiquidGlass),
         ),
         findsOneWidget,
       );
     });
 
-    testWidgets('关闭液态玻璃时分段胶囊保持实心', (tester) async {
+    testWidgets('关闭液态玻璃时分段胶囊退回普通模糊底', (tester) async {
       await _pumpApp(tester, seed: {'liquid_glass': 0});
       await tester.tap(
         find.descendant(
@@ -487,7 +487,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byType(FrostedSegmentedControl<int>),
-          matching: find.byType(BackdropFilter),
+          matching: find.byType(LiquidGlass),
         ),
         findsNothing,
       );
